@@ -1,0 +1,47 @@
+diff --git a/base/memory/read_only_shared_memory_region.cc b/base/memory/read_only_shared_memory_region.cc
+--- a/base/memory/read_only_shared_memory_region.cc
++++ b/base/memory/read_only_shared_memory_region.cc
+@@ -34,11 +34,11 @@
+ 
+   WritableSharedMemoryMapping mapping(result.value(), size, handle.GetGUID(),
+                                       mapper);
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_APPLE)
+   handle.ConvertToReadOnly(mapping.data());
+ #else
+   handle.ConvertToReadOnly();
+-#endif  // BUILDFLAG(IS_MAC)
++#endif  // BUILDFLAG(IS_APPLE)
+   ReadOnlySharedMemoryRegion region(std::move(handle));
+ 
+   if (!region.IsValid() || !mapping.IsValid()) {
+diff --git a/cc/tiles/software_image_decode_cache_utils.cc b/cc/tiles/software_image_decode_cache_utils.cc
+--- a/cc/tiles/software_image_decode_cache_utils.cc
++++ b/cc/tiles/software_image_decode_cache_utils.cc
+@@ -347,6 +347,26 @@
+   //   filter quality.
+   // - Matrix is not decomposable: There's perspective on this image and we
+   //   can't determine the size, so use the original.
++#if BUILDFLAG(IS_IOS)
++  // JPEG can decode between mip levels and stops at one eighth
++  if (!is_nearest_neighbor && image.matrix_is_decomposable() &&
++      src_rect == gfx::Rect(paint_image.width(), paint_image.height()) &&
++      (mip_level == 0 || mip_level > 3) &&
++      target_size.width() < paint_image.width() &&
++      target_size.height() < paint_image.height()) {
++    const auto supported = paint_image.GetSupportedDecodeSize(
++        SkISize::Make(target_size.width(), target_size.height()));
++    if (supported.width() >= target_size.width() &&
++        supported.height() >= target_size.height() &&
++        supported.width() < paint_image.width() &&
++        supported.height() < paint_image.height()) {
++      return CacheKey(frame_key, stable_id, kSubrectAndScale, false,
++                      paint_image.may_be_lcp_candidate(), src_rect,
++                      gfx::Size(supported.width(), supported.height()),
++                      target_color_params);
++    }
++  }
++#endif
+   if (is_nearest_neighbor || mip_level == 0 ||
+       !image.matrix_is_decomposable()) {
+     type = kOriginal;

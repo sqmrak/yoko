@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Yoko";
+"NSCameraUsageDescription" = "网站可在获得许可后使用相机进行通话。";
+"NSMicrophoneUsageDescription" = "网站可在获得许可后使用麦克风进行通话。";
+"NSLocationWhenInUseUsageDescription" = "网站可在获得许可后询问您的位置。";
+"NSPhotoLibraryUsageDescription" = "网站可使用您从图库中选择的照片。";

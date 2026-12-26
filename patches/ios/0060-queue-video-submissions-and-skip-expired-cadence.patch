@@ -1,0 +1,100 @@
+diff --git a/media/gpu/mac/video_toolbox_decompression_session.h b/media/gpu/mac/video_toolbox_decompression_session.h
+--- a/media/gpu/mac/video_toolbox_decompression_session.h
++++ b/media/gpu/mac/video_toolbox_decompression_session.h
+@@ -16,6 +16,7 @@
+ #include "base/memory/scoped_refptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "base/threading/thread.h"
+ #include "media/gpu/media_gpu_export.h"
+ 
+ namespace media {
+@@ -83,6 +84,9 @@
+   scoped_refptr<base::SequencedTaskRunner> task_runner_;
+   std::unique_ptr<MediaLog> media_log_;
+   OutputCB output_cb_;
++#if BUILDFLAG(IS_IOS)
++  std::unique_ptr<base::Thread> decoder_;
++#endif
+ 
+   base::apple::ScopedCFTypeRef<VTDecompressionSessionRef> session_;
+ 
+diff --git a/media/gpu/mac/video_toolbox_decompression_session.cc b/media/gpu/mac/video_toolbox_decompression_session.cc
+--- a/media/gpu/mac/video_toolbox_decompression_session.cc
++++ b/media/gpu/mac/video_toolbox_decompression_session.cc
+@@ -71,6 +71,13 @@
+   }
+ 
+   DCHECK(session_);
++#if BUILDFLAG(IS_IOS)
++  decoder_ = std::make_unique<base::Thread>("YokoVideo");
++  if (!decoder_->Start()) {
++    decoder_.reset();
++    MEDIA_LOG(WARNING, media_log_.get()) << "using inline video submission";
++  }
++#endif
+   return true;
+ }
+ 
+@@ -82,6 +89,10 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_IOS)
++  // finish queued submissions before invalidating the callback refcon
++  decoder_.reset();
++#endif
+   VTDecompressionSessionInvalidate(session_.get());
+   session_.reset();
+ 
+@@ -112,6 +123,29 @@
+   DVLOG(3) << __func__;
+   DCHECK(task_runner_->RunsTasksInCurrentSequence());
+   CHECK(session_);
++
++#if BUILDFLAG(IS_IOS)
++  if (decoder_) {
++    return decoder_->task_runner()->PostTask(
++        FROM_HERE, base::BindOnce(
++            [](VideoToolboxDecompressionSessionImpl* owner,
++               base::apple::ScopedCFTypeRef<CMSampleBufferRef> buffer,
++               uintptr_t id) {
++              OSStatus status = VTDecompressionSessionDecodeFrame(
++                  owner->session_.get(), buffer.get(),
++                  kVTDecodeFrame_EnableAsynchronousDecompression,
++                  reinterpret_cast<void*>(id), nullptr);
++              if (status != noErr) {
++                owner->OnOutputOnAnyThread(
++                    id, status, 0, base::apple::ScopedCFTypeRef<CVImageBufferRef>());
++              }
++            },
++            base::Unretained(this),
++            base::apple::ScopedCFTypeRef<CMSampleBufferRef>(
++                sample, base::scoped_policy::RETAIN),
++            context));
++  }
++#endif
+ 
+   VTDecodeFrameFlags decode_flags =
+       kVTDecodeFrame_EnableAsynchronousDecompression;
+diff --git a/media/filters/video_renderer_algorithm.cc b/media/filters/video_renderer_algorithm.cc
+--- a/media/filters/video_renderer_algorithm.cc
++++ b/media/filters/video_renderer_algorithm.cc
+@@ -97,7 +97,16 @@
+ 
+   // Step 5: If no frame could be found by cadence or the selected frame exceeds
+   // acceptable drift, try to find the best frame by coverage of the deadline.
+-  if (frame_to_render < 0 || selected_frame_drift > max_acceptable_drift_) {
++  bool expired = false;
++#if BUILDFLAG(IS_IOS)
++  if (!frame_dropping_disabled_ && frame_to_render >= 0 &&
++      static_cast<size_t>(frame_to_render + 1) < frame_queue_.size()) {
++    const auto& next = frame_queue_[frame_to_render + 1];
++    expired = next.start_time <= deadline_min;
++  }
++#endif
++  if (expired || frame_to_render < 0 ||
++      selected_frame_drift > max_acceptable_drift_) {
+     int second_best_by_coverage = -1;
+     const int best_by_coverage = FindBestFrameByCoverage(
+         deadline_min, deadline_max, &second_best_by_coverage);

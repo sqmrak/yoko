@@ -1,0 +1,91 @@
+diff --git a/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm b/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm
+--- a/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm
++++ b/ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm
+@@ -10,6 +10,7 @@
+ #include "base/mac/mac_util.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
++#include "build/blink_buildflags.h"
+ #include "build/ios_buildflags.h"
+ #include "ui/accelerated_widget_mac/ca_renderer_layer_tree.h"
+ #include "ui/base/cocoa/animation_utils.h"
+@@ -41,6 +42,11 @@
+       gl_make_current_callback_(gl_make_current_callback),
+       metal_device_(metal_device),
+       no_post_task_for_callback_(no_post_task_for_callback) {
++#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS) && !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++  // the in-process presenter needs its layer before the first swap
++  root_ca_layer_ = [[CALayer alloc] init];
++  root_ca_layer_.anchorPoint = CGPointZero;
++#endif
+ }
+ 
+ CALayerTreeCoordinator::~CALayerTreeCoordinator() = default;
+diff --git a/gpu/ipc/service/image_transport_surface_overlay_mac.mm b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
+--- a/gpu/ipc/service/image_transport_surface_overlay_mac.mm
++++ b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
+@@ -36,7 +36,9 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#include "build/blink_buildflags.h"
+ #include "gpu/ipc/common/ios/be_layer_hierarchy_transport.h"
++#include "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
+ #endif
+ 
+ #if BUILDFLAG(SKIA_USE_DAWN)
+@@ -152,6 +154,17 @@
+       no_post_task_for_callback);
+ 
+ #if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++  // the browser and GPU share a process, so no layer handle crosses XPC
++  CALayer* root = ca_layer_tree_coordinator_->root_ca_layer();
++  dispatch_async(dispatch_get_main_queue(), ^{
++    CALayer* view = [CALayerFrameSinkProvider layerForHandle:surface_handle];
++    if (!view) {
++      return;
++    }
++    [view insertSublayer:root atIndex:0];
++  });
++#else
+   // The BELayerHierarchy needs to be created on a thread that supports
+   // libdispatch, so we proxy over to the main dispatch queue to do that.
+   CALayer* root_ca_layer = ca_layer_tree_coordinator_->root_ca_layer();
+@@ -169,6 +182,7 @@
+   transport->ForwardBELayerHierarchyToBrowser(surface_handle,
+                                               ipc_representation);
+ #endif
++#endif
+ }
+ 
+ // For testing
+@@ -187,6 +201,12 @@
+ }
+ 
+ ImageTransportSurfaceOverlayMacEGL::~ImageTransportSurfaceOverlayMacEGL() {
++#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS) && !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++  CALayer* root = ca_layer_tree_coordinator_->root_ca_layer();
++  dispatch_async(dispatch_get_main_queue(), ^{
++    [root removeFromSuperlayer];
++  });
++#endif
+   ca_layer_tree_coordinator_.reset();
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -196,6 +216,7 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+   // Capture and retain the BELayerHierarchy in a local __block var before
+   // dropping the member var ref. Do this before dispatch_async() to avoid a
+   // dealloc race between the block and the member var releasing the last ref.
+@@ -206,6 +227,7 @@
+     layer_hierarchy = nil;
+   });
+ #endif
++#endif
+ }
+ 
+ void ImageTransportSurfaceOverlayMacEGL::Present(

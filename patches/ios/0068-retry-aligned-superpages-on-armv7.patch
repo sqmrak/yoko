@@ -1,0 +1,45 @@
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
+@@ -211,18 +211,32 @@
+ 
+ #if PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(PA_ARCH_CPU_32_BITS)
+   // on armv7 an aligned hole can fit the mapping but not mmap's extra padding
+-  if (!address && !align_offset && page_tag == PageTag::kPartitionAlloc &&
++  if (!align_offset && page_tag == PageTag::kPartitionAlloc &&
+       file_descriptor_for_shared_alloc == -1 &&
+       accessibility.permissions == PageAccessibilityConfiguration::kInaccessible) {
+-    vm_address_t base = 0;
+-    int flags = VM_FLAGS_ANYWHERE | VM_MAKE_TAG(static_cast<int>(page_tag));
+-    if (vm_map(mach_task_self(), &base, length, align_offset_mask, flags,
+-               MACH_PORT_NULL, 0, false, VM_PROT_NONE, VM_PROT_DEFAULT,
+-               VM_INHERIT_DEFAULT) == KERN_SUCCESS) {
+-      g_total_mapped_address_space.fetch_add(length, std::memory_order_relaxed);
+-      return base;
++    const int flags = VM_FLAGS_ANYWHERE | VM_MAKE_TAG(static_cast<int>(page_tag));
++    vm_address_t hint = address;
++    for (;;) {
++      vm_address_t base = hint;
++      kern_return_t result = vm_map(mach_task_self(), &base, length,
++                                    align_offset_mask, flags, MACH_PORT_NULL, 0,
++                                    false, VM_PROT_NONE, VM_PROT_DEFAULT,
++                                    VM_INHERIT_DEFAULT);
++      if (result == KERN_SUCCESS) {
++        g_total_mapped_address_space.fetch_add(length, std::memory_order_relaxed);
++        return base;
++      }
++      if (result != KERN_NO_SPACE)
++        break;
++      // the next superpage hint can skip holes below the current extent
++      if (hint) {
++        hint = 0;
++        continue;
++      }
++      // search the released range with the same alignment before trying mmap
++      if (!ReleaseReservation())
++        break;
+     }
+-    // mmap also releases the emergency reservation on allocation failure
+   }
+ #endif
+ 

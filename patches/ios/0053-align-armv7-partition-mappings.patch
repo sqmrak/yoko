@@ -1,0 +1,38 @@
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
+@@ -15,6 +15,10 @@
+ #include "partition_alloc/partition_alloc_base/thread_annotations.h"
+ #include "partition_alloc/partition_alloc_check.h"
+ #include "partition_alloc/partition_lock.h"
++
++#if PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(PA_ARCH_CPU_32_BITS)
++#include <mach/mach.h>
++#endif
+ 
+ #if PA_BUILDFLAG(IS_WIN)
+ #include <windows.h>
+@@ -205,6 +209,23 @@
+   uintptr_t align_base_mask = ~align_offset_mask;
+   PA_DCHECK(!address || (address & align_offset_mask) == align_offset);
+ 
++#if PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(PA_ARCH_CPU_32_BITS)
++  // on armv7 an aligned hole can fit the mapping but not mmap's extra padding
++  if (!address && !align_offset && page_tag == PageTag::kPartitionAlloc &&
++      file_descriptor_for_shared_alloc == -1 &&
++      accessibility.permissions == PageAccessibilityConfiguration::kInaccessible) {
++    vm_address_t base = 0;
++    int flags = VM_FLAGS_ANYWHERE | VM_MAKE_TAG(static_cast<int>(page_tag));
++    if (vm_map(mach_task_self(), &base, length, align_offset_mask, flags,
++               MACH_PORT_NULL, 0, false, VM_PROT_NONE, VM_PROT_DEFAULT,
++               VM_INHERIT_DEFAULT) == KERN_SUCCESS) {
++      g_total_mapped_address_space.fetch_add(length, std::memory_order_relaxed);
++      return base;
++    }
++    // mmap also releases the emergency reservation on allocation failure
++  }
++#endif
++
+   // If the client passed null as the address, choose a good one.
+   if (!address) {
+     address = (GetRandomPageBase() & align_base_mask) + align_offset;

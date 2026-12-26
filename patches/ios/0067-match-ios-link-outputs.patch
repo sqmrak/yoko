@@ -1,0 +1,14 @@
+diff --git a/build/toolchain/apple/toolchain.gni b/build/toolchain/apple/toolchain.gni
+--- a/build/toolchain/apple/toolchain.gni
++++ b/build/toolchain/apple/toolchain.gni
+@@ -237,7 +237,9 @@
+     _installnametoolpath = "${prefix}llvm-install-name-tool"
+     linker_driver_args += " -Wcrl,strippath,${_strippath} -Wcrl,installnametoolpath,${_installnametoolpath}"
+     _enable_dsyms = enable_dsyms
+-    _save_unstripped_output = save_unstripped_output
++    # only the mac link config passes -Wcrl,unstripped to the driver
++    _save_unstripped_output =
++        save_unstripped_output && toolchain_args.current_os != "ios"
+ 
+     # Make these apply to all tools below.
+     lib_switch = "-l"

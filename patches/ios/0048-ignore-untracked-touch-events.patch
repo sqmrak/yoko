@@ -1,0 +1,147 @@
+diff --git a/components/input/web_input_event_builders_ios.h b/components/input/web_input_event_builders_ios.h
+--- a/components/input/web_input_event_builders_ios.h
++++ b/components/input/web_input_event_builders_ios.h
+@@ -4,6 +4,8 @@
+ 
+ #ifndef COMPONENTS_INPUT_WEB_INPUT_EVENT_BUILDERS_IOS_H_
+ #define COMPONENTS_INPUT_WEB_INPUT_EVENT_BUILDERS_IOS_H_
++
++#include <optional>
+ 
+ #include "base/component_export.h"
+ #include "third_party/blink/public/common/input/web_gesture_event.h"
+@@ -31,7 +33,7 @@
+ 
+ class COMPONENT_EXPORT(INPUT) WebTouchEventBuilder {
+  public:
+-  static blink::WebTouchEvent Build(
++  static std::optional<blink::WebTouchEvent> Build(
+       blink::WebInputEvent::Type type,
+       UITouch* touch,
+       UIEvent* event,
+diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
+--- a/components/input/web_input_event_builders_ios.mm
++++ b/components/input/web_input_event_builders_ios.mm
+@@ -39,14 +39,14 @@
+   return 0;
+ }
+ 
+-void AddUITouch(UITouch* touch) {
+-  CHECK(GetTouchPointerId(touch) == 0);
++bool AddUITouch(UITouch* touch) {
+   for (size_t i = 0; i < MAX_POINTERS; ++i) {
+     if (!UNSAFE_TODO(g_active_touches[i])) {
+       UNSAFE_TODO(g_active_touches[i]) = touch;
+-      return;
+-    }
+-  }
++      return true;
++    }
++  }
++  return false;
+ }
+ 
+ void RemoveUITouch(UITouch* touch) {
+@@ -313,12 +313,22 @@
+   return blink::WebGestureEvent();
+ }
+ 
+-blink::WebTouchEvent WebTouchEventBuilder::Build(
++std::optional<blink::WebTouchEvent> WebTouchEventBuilder::Build(
+     blink::WebInputEvent::Type type,
+     UITouch* touch,
+     UIEvent* event,
+     UIView* view,
+     const std::optional<gfx::Vector2dF>& view_offset) {
++  // ios 7 can cancel a touch after a gesture has already removed it
++  const bool active = GetTouchPointerId(touch) != 0;
++  if (type == blink::WebInputEvent::Type::kTouchStart) {
++    if (active || !AddUITouch(touch)) {
++      return std::nullopt;
++    }
++  } else if (!active) {
++    return std::nullopt;
++  }
++
+   UIKeyModifierFlags flags = 0;
+   // UIEvent.modifierFlags is iOS 13.4's.
+   if (@available(iOS 13.4, *)) {
+@@ -336,9 +346,6 @@
+   result.unique_touch_event_id = ui::GetNextTouchEventId();
+ 
+   size_t touch_index = 0;
+-  if (type == blink::WebInputEvent::Type::kTouchStart) {
+-    AddUITouch(touch);
+-  }
+   UNSAFE_TODO(result.touches[touch_index]) =
+       CreateWebTouchPoint(view, touch, /*was_changed=*/true, view_offset);
+   ++touch_index;
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -177,24 +177,30 @@
+ - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+   CHECK(_view);
+   for (UITouch* touch in touches) {
+-    blink::WebTouchEvent webTouchEvent = input::WebTouchEventBuilder::Build(
++    auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchStart, touch, event, self,
+         _viewOffsetDuringTouchSequence);
++    if (!webTouchEvent) {
++      continue;
++    }
+     if (!_viewOffsetDuringTouchSequence) {
+       _viewOffsetDuringTouchSequence =
+-          webTouchEvent.touches[0].PositionInWidget() -
+-          webTouchEvent.touches[0].PositionInScreen();
++          webTouchEvent->touches[0].PositionInWidget() -
++          webTouchEvent->touches[0].PositionInScreen();
+     }
+-    _view->OnTouchEvent(std::move(webTouchEvent));
++    _view->OnTouchEvent(std::move(*webTouchEvent));
+   }
+ }
+ 
+ - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+   CHECK(_view);
+   for (UITouch* touch in touches) {
+-    _view->OnTouchEvent(input::WebTouchEventBuilder::Build(
++    auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchEnd, touch, event, self,
+-        _viewOffsetDuringTouchSequence));
++        _viewOffsetDuringTouchSequence);
++    if (webTouchEvent) {
++      _view->OnTouchEvent(std::move(*webTouchEvent));
++    }
+   }
+   if (event.allTouches.count == 1) {
+     _viewOffsetDuringTouchSequence.reset();
+@@ -204,18 +210,24 @@
+ - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+   CHECK(_view);
+   for (UITouch* touch in touches) {
+-    _view->OnTouchEvent(input::WebTouchEventBuilder::Build(
++    auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchMove, touch, event, self,
+-        _viewOffsetDuringTouchSequence));
++        _viewOffsetDuringTouchSequence);
++    if (webTouchEvent) {
++      _view->OnTouchEvent(std::move(*webTouchEvent));
++    }
+   }
+ }
+ 
+ - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+   CHECK(_view);
+   for (UITouch* touch in touches) {
+-    _view->OnTouchEvent(input::WebTouchEventBuilder::Build(
++    auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchCancel, touch, event, self,
+-        _viewOffsetDuringTouchSequence));
++        _viewOffsetDuringTouchSequence);
++    if (webTouchEvent) {
++      _view->OnTouchEvent(std::move(*webTouchEvent));
++    }
+   }
+   _viewOffsetDuringTouchSequence.reset();
+ }

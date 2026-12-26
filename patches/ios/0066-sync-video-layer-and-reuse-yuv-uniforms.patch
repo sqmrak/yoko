@@ -1,0 +1,51 @@
+diff --git a/third_party/skia/src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp b/third_party/skia/src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp
+--- a/third_party/skia/src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp
++++ b/third_party/skia/src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp
+@@ -329,7 +329,8 @@
+                        const GrFragmentProcessor& proc) override {
+             const GrYUVtoRGBEffect& yuvEffect = proc.cast<GrYUVtoRGBEffect>();
+ 
+-            if (yuvEffect.fYUVColorSpace != kIdentity_SkYUVColorSpace) {
++            if (yuvEffect.fYUVColorSpace != kIdentity_SkYUVColorSpace &&
++                fUploadedSpace != yuvEffect.fYUVColorSpace) {
+                 SkASSERT(fColorSpaceMatrixVar.isValid());
+                 float yuvM[20];
+                 SkColorMatrix_YUV2RGB(yuvEffect.fYUVColorSpace, yuvM);
+@@ -347,9 +348,11 @@
+                 float v[3] = {yuvM[4], yuvM[9], yuvM[14]};
+                 pdman.setMatrix3f(fColorSpaceMatrixVar, mtx);
+                 pdman.set3fv(fColorSpaceTranslateVar, 1, v);
+-            }
+-        }
+-
++                fUploadedSpace = yuvEffect.fYUVColorSpace;
++            }
++        }
++
++        SkYUVColorSpace fUploadedSpace = kIdentity_SkYUVColorSpace;
+         UniformHandle fColorSpaceMatrixVar;
+         UniformHandle fColorSpaceTranslateVar;
+     };
+diff --git a/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc b/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
+--- a/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
++++ b/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
+@@ -495,7 +495,18 @@
+   }
+ 
+   base::TimeTicks deadline_min = args.frame_time + args.interval;
+-  base::TimeTicks deadline_max = args.frame_time + 2 * args.interval;
++#if BUILDFLAG(IS_IOS)
++  // a delayed display link may already have missed the next refresh
++  if (args.type != viz::BeginFrameArgs::MISSED && is_rendering_ &&
++      args.interval.is_positive()) {
++    const auto now = base::TimeTicks::Now();
++    if (now >= deadline_min) {
++      deadline_min += (now - deadline_min).FloorToMultiple(args.interval) +
++                      args.interval;
++    }
++  }
++#endif
++  base::TimeTicks deadline_max = deadline_min + args.interval;
+   // Default expected display time for tracing: the end of the BeginFrame
+   // deadline window (two intervals after frame_time). This is unrelated to how
+   // |average_delta_between_receive_and_present_| is computed: that EMA is built

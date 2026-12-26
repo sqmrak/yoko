@@ -1,0 +1,51 @@
+#!/bin/sh
+# refuse a slice this device cannot run before dpkg touches the payload
+
+case "$1" in
+  install|upgrade) ;;
+  *) exit 0 ;;
+esac
+
+package=${DPKG_MAINTSCRIPT_PACKAGE:-}
+if [ -z "$package" ]; then
+  package=$(basename "$0" .preinst)
+fi
+case "$package" in
+  *.armv7) slice=armv7 ;;
+  com.sqmrak.yoko) slice=arm64 ;;
+  *) slice=unknown ;;
+esac
+# a dpkg that names neither stops the check rather than refusing a device on
+# a guess; the package dependencies still carry the iOS floor
+[ "$slice" = unknown ] && exit 0
+
+# uname -m is the hardware model on iOS, not the processor name
+model=$(uname -m 2>/dev/null)
+case "$model" in
+  iPhone*) number=${model#iPhone}; first64=6 ;;
+  iPad*) number=${model#iPad}; first64=4 ;;
+  iPod*) number=${model#iPod}; first64=7 ;;
+  *) exit 0 ;;
+esac
+number=${number%%,*}
+case "$number" in
+  ''|*[!0-9]*) exit 0 ;;
+esac
+if [ "$number" -ge "$first64" ]; then
+  cpu64=1
+else
+  cpu64=0
+fi
+
+# iOS 11 dropped 32-bit applications
+version=$(grep -A1 ProductVersion /System/Library/CoreServices/SystemVersion.plist 2>/dev/null | sed -n 's/.*<string>\([0-9]*\).*/\1/p')
+
+if [ "$slice" = arm64 ] && [ "$cpu64" = 0 ]; then
+  echo "Yoko (arm64) needs a 64-bit device; install Yoko (armv7) instead." >&2
+  exit 1
+fi
+if [ "$slice" = armv7 ] && [ "$cpu64" = 1 ] && [ -n "$version" ] && [ "$version" -ge 11 ]; then
+  echo "Yoko (armv7) does not run on iOS $version; install Yoko (arm64) instead." >&2
+  exit 1
+fi
+exit 0

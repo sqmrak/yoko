@@ -1,0 +1,33 @@
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -2463,7 +2463,7 @@
+       this, DocumentUpdateReason::kJavaScript);
+   if (const auto* layout_object = GetLayoutBoxModelObject()) {
+     return AdjustForAbsoluteZoom::AdjustLayoutUnit(
+-               layout_object->OffsetPoint(OffsetParent()).left,
++               layout_object->OffsetPoint(layout_object->OffsetParent()).left,
+                layout_object->StyleRef())
+         .Round();
+   }
+@@ -2475,7 +2475,7 @@
+       this, DocumentUpdateReason::kJavaScript);
+   if (const auto* layout_object = GetLayoutBoxModelObject()) {
+     return AdjustForAbsoluteZoom::AdjustLayoutUnit(
+-               layout_object->OffsetPoint(OffsetParent()).top,
++               layout_object->OffsetPoint(layout_object->OffsetParent()).top,
+                layout_object->StyleRef())
+         .Round();
+   }
+diff --git a/third_party/blink/renderer/core/svg/svg_path_element.cc b/third_party/blink/renderer/core/svg/svg_path_element.cc
+--- a/third_party/blink/renderer/core/svg/svg_path_element.cc
++++ b/third_party/blink/renderer/core/svg/svg_path_element.cc
+@@ -90,7 +90,7 @@
+   }
+ 
+   SVGPathQuery path_query(byte_stream);
+-  if (length < 0) {
++  if (length <= 0) {
+     length = 0;
+   } else {
+     float computed_length = path_query.GetTotalLength();

@@ -1,0 +1,29 @@
+#!/bin/sh
+# the rootful copy was moved out of dpkg's file list; remove it by hand
+
+case "$1" in
+  remove|purge) ;;
+  *) exit 0 ;;
+esac
+
+if [ -e /var/jb/.procursus_strapped ] || [ -x /var/jb/basebin/launchctl ] || [ -x /var/jb/usr/bin/dpkg ]; then
+  JBROOT=/var/jb
+else
+  JBROOT=
+fi
+
+KILLALL=${JBROOT}/usr/bin/killall
+[ -x "$KILLALL" ] || KILLALL=/usr/bin/killall
+[ -x "$KILLALL" ] || KILLALL=/bin/killall
+[ -x "$KILLALL" ] && "$KILLALL" -9 Yoko >/dev/null 2>&1 || true
+
+if [ -z "$JBROOT" ] && [ -f /Applications/Yoko.app/.yoko-rootful-move ]; then
+  rm -rf /Applications/Yoko.app
+fi
+
+UICACHE=${JBROOT}/usr/bin/uicache
+[ -x "$UICACHE" ] || UICACHE=/usr/bin/uicache
+if [ -x "$UICACHE" ]; then
+  ( "$UICACHE" >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+fi
+exit 0

@@ -1,0 +1,16 @@
+diff --git a/third_party/angle/src/libANGLE/Surface.cpp b/third_party/angle/src/libANGLE/Surface.cpp
+--- a/third_party/angle/src/libANGLE/Surface.cpp
++++ b/third_party/angle/src/libANGLE/Surface.cpp
+@@ -205,6 +205,12 @@
+ 
+ Error Surface::initialize(const Display *display)
+ {
++    // EAGL has no client-buffer surface when Chromium requests an IOSurface on iOS 6
++    if (!mImplementation)
++    {
++        return egl::Error(EGL_BAD_MATCH, "unsupported surface type");
++    }
++
+     GLenum overrideRenderTargetFormat = mState.config->renderTargetFormat;
+ 
+     // To account for color space differences, override the renderTargetFormat with the

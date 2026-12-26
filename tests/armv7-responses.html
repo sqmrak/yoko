@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yoko concurrent responses</title>
+<pre id="result">running</pre>
+<script>
+async function checkResponse(index) {
+    const response = await fetch("armv7-responses.html?stream=" + index, {cache: "no-store"});
+    if (!response.ok)
+        throw Error("HTTP " + response.status);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length !== 524289)
+        throw Error("unexpected length " + bytes.length);
+    for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] !== ((i + index) & 255))
+            throw Error("wrong byte at " + i);
+    }
+}
+async function run() {
+    const result = document.getElementById("result");
+    try {
+        for (let round = 0; round < 4; round++)
+            await Promise.all(Array.from({length: 8}, (_, i) => checkResponse(round * 8 + i)));
+        result.textContent = "pass";
+    } catch (error) {
+        result.textContent = String(error);
+    }
+    await fetch("?result=" + encodeURIComponent(result.textContent), {cache: "no-store"});
+}
+run();
+</script>

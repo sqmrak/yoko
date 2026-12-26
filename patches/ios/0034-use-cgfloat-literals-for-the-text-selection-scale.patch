@@ -1,0 +1,19 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios.mm b/content/browser/renderer_host/render_widget_host_view_ios.mm
+index a8dfc6a..597327c 100644
+--- a/content/browser/renderer_host/render_widget_host_view_ios.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios.mm
+@@ -851,12 +851,12 @@ void RenderWidgetHostViewIOS::OnTextSelectionChanged(
+         textSelectionDisplayInteraction.handleViews;
+ 
+     CGFloat shrink = handleViews[0].subviews[0].frame.size.height / 20;
+-    shrink = std::max(std::min(shrink, 1.0), 0.65);
++    shrink = std::max(std::min(shrink, CGFloat(1.0)), CGFloat(0.65));
+     handleViews[0].subviews[1].layer.transform =
+         CATransform3DMakeScale(shrink, shrink, 1);
+ 
+     shrink = handleViews[1].subviews[0].frame.size.height / 20;
+-    shrink = std::max(std::min(shrink, 1.0), 0.65);
++    shrink = std::max(std::min(shrink, CGFloat(1.0)), CGFloat(0.65));
+     handleViews[1].subviews[1].layer.transform =
+         CATransform3DMakeScale(shrink, shrink, 1);
+   } else {

@@ -1,0 +1,12 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/AVFoundation.framework/AVFoundation
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _AVAudioSessionOrientationBottom,
+               _AVAudioSessionPortBuiltInMic,
+               _AVAudioSessionPortBuiltInReceiver,
+               _AVAudioSessionPortBuiltInSpeaker,
+               _OBJC_CLASS_$_AVSampleBufferDisplayLayer ]
+...

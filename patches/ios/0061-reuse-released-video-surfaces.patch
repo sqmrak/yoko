@@ -1,0 +1,127 @@
+diff --git a/media/gpu/mac/video_toolbox_frame_converter.h b/media/gpu/mac/video_toolbox_frame_converter.h
+--- a/media/gpu/mac/video_toolbox_frame_converter.h
++++ b/media/gpu/mac/video_toolbox_frame_converter.h
+@@ -7,6 +7,7 @@
+ 
+ #include <CoreMedia/CoreMedia.h>
+ 
++#include <array>
+ #include <memory>
+ 
+ #include "base/apple/scoped_cftyperef.h"
+@@ -21,6 +22,7 @@
+ #include "gpu/command_buffer/service/sequence_id.h"
+ #include "gpu/ipc/service/command_buffer_stub.h"
+ #include "media/base/video_frame.h"
++#include "ui/gfx/mac/io_surface.h"
+ 
+ namespace gpu {
+ class SharedImageStub;
+@@ -77,6 +79,16 @@
+   std::unique_ptr<MediaLog> media_log_;
+   GetCommandBufferStubCB get_stub_cb_;
+ 
++#if BUILDFLAG(IS_IOS)
++  struct ReleasedSurface {
++    gfx::ScopedIOSurface surface{};
++    scoped_refptr<gpu::ClientSharedImage> image;
++    gpu::SyncToken release;
++  };
++  std::array<ReleasedSurface, 4> released_;
++  size_t next_release_ = 0;
++#endif
++
+   bool initialized_ = false;
+   raw_ptr<gpu::CommandBufferStub> stub_ = nullptr;
+   gpu::SequenceId wait_sequence_id_;
+diff --git a/media/gpu/mac/video_toolbox_frame_converter.cc b/media/gpu/mac/video_toolbox_frame_converter.cc
+--- a/media/gpu/mac/video_toolbox_frame_converter.cc
++++ b/media/gpu/mac/video_toolbox_frame_converter.cc
+@@ -156,6 +156,9 @@
+   DVLOG(4) << __func__;
+   DCHECK(gpu_task_runner_->RunsTasksInCurrentSequence());
+ 
++#if BUILDFLAG(IS_IOS)
++  released_ = decltype(released_){};
++#endif
+   sis_ = nullptr;
+ 
+   if (stub_) {
+@@ -191,6 +194,11 @@
+   gfx::GpuMemoryBufferHandle handle(gfx::ScopedIOSurface(
+       CVPixelBufferGetIOSurface(image.get()), base::scoped_policy::RETAIN));
+ 
++  if (!handle.io_surface()) {
++    MEDIA_LOG(ERROR, media_log_.get()) << "missing video IOSurface";
++    std::move(output_cb).Run(nullptr, std::move(metadata));
++    return;
++  }
+   OSType pixel_format = IOSurfaceGetPixelFormat(handle.io_surface().get());
+   std::optional<viz::SharedImageFormat> format =
+       PixelFormatToImageFormat(pixel_format);
+@@ -249,10 +257,34 @@
+         metadata->color_space.GetMatrixID(), gfx::ColorSpace::RangeID::LIMITED);
+   }
+ 
+-  auto shared_image = shared_image_interface->CreateSharedImage(
+-      {*format, coded_size, color_space, kTopLeft_GrSurfaceOrigin,
+-       kOpaque_SkAlphaType, shared_image_usage, kSharedImageDebugLabel},
+-      std::move(handle));
++  scoped_refptr<gpu::ClientSharedImage> shared_image;
++  gpu::SyncToken ready;
++#if BUILDFLAG(IS_IOS)
++  for (auto& slot : released_) {
++    if (slot.surface.get() != handle.io_surface().get()) {
++      continue;
++    }
++    if (slot.image->format() == *format && slot.image->size() == coded_size &&
++        slot.image->color_space() == color_space &&
++        slot.image->usage() == shared_image_usage) {
++      shared_image = std::move(slot.image);
++      shared_image_interface->UpdateSharedImage(slot.release, shared_image->mailbox());
++      ready = shared_image_interface->GenVerifiedSyncToken();
++      shared_image->UpdateDestructionSyncToken(ready);
++    }
++    slot = ReleasedSurface{};
++    break;
++  }
++#endif
++  if (!shared_image) {
++    shared_image = shared_image_interface->CreateSharedImage(
++        {*format, coded_size, color_space, kTopLeft_GrSurfaceOrigin,
++         kOpaque_SkAlphaType, shared_image_usage, kSharedImageDebugLabel},
++        std::move(handle));
++    if (shared_image) {
++      ready = shared_image->creation_sync_token();
++    }
++  }
+   if (!shared_image) {
+     MEDIA_LOG(ERROR, media_log_.get()) << "Failed to create shared image";
+     std::move(output_cb).Run(nullptr, std::move(metadata));
+@@ -267,7 +299,7 @@
+                      shared_image, std::move(image)));
+ 
+   scoped_refptr<VideoFrame> frame = VideoFrame::WrapSharedImage(
+-      video_pixel_format, shared_image, shared_image->creation_sync_token(),
++      video_pixel_format, shared_image, ready,
+       std::move(release_cb), visible_rect, natural_size, metadata->timestamp);
+ 
+   if (!frame) {
+@@ -307,6 +339,17 @@
+ 
+   if (client_shared_image) {
+     client_shared_image->UpdateDestructionSyncToken(sync_token);
++#if BUILDFLAG(IS_IOS)
++    // keep the surface identity without holding the decoder's pixel buffer
++    const size_t bytes = CVPixelBufferGetDataSize(image.get());
++    if (bytes && bytes <= 4 * 1024 * 1024) {
++      released_[next_release_] = {
++          gfx::ScopedIOSurface(CVPixelBufferGetIOSurface(image.get()),
++                               base::scoped_policy::RETAIN),
++          std::move(client_shared_image), sync_token};
++      next_release_ = (next_release_ + 1) % released_.size();
++    }
++#endif
+   }
+ 
+   // Release |image|.

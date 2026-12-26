@@ -1,0 +1,95 @@
+diff --git a/components/services/storage/public/cpp/filesystem/BUILD.gn b/components/services/storage/public/cpp/filesystem/BUILD.gn
+--- a/components/services/storage/public/cpp/filesystem/BUILD.gn
++++ b/components/services/storage/public/cpp/filesystem/BUILD.gn
+@@ -22,6 +22,8 @@
+   ]
+ 
+   defines = [ "IS_STORAGE_SERVICE_FILESYSTEM_SUPPORT_IMPL" ]
++
++  deps = [ "//build:blink_buildflags" ]
+ }
+ 
+ component("typemap_traits") {
+diff --git a/components/services/storage/public/cpp/filesystem/filesystem_impl.cc b/components/services/storage/public/cpp/filesystem/filesystem_impl.cc
+--- a/components/services/storage/public/cpp/filesystem/filesystem_impl.cc
++++ b/components/services/storage/public/cpp/filesystem/filesystem_impl.cc
+@@ -16,6 +16,7 @@
+ #include "base/notreached.h"
+ #include "base/synchronization/lock.h"
+ #include "base/types/expected_macros.h"
++#include "build/blink_buildflags.h"
+ #include "build/build_config.h"
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+ 
+@@ -265,7 +266,10 @@
+     return base::unexpected(base::File::FILE_ERROR_IN_USE);
+   }
+ 
+-#if !BUILDFLAG(IS_FUCHSIA)
++// A suspended iOS app with a lock on a file outside its container is killed
++// (0xdead10cc), and the single-process embedder's lock table is enough.
++#if !BUILDFLAG(IS_FUCHSIA) && \
++    !(BUILDFLAG(IS_IOS) && !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT))
+   base::File::Error error = file.Lock(base::File::LockMode::kExclusive);
+   if (error != base::File::FILE_OK) {
+     UnlockFileLocal(path);
+diff --git a/sql/BUILD.gn b/sql/BUILD.gn
+--- a/sql/BUILD.gn
++++ b/sql/BUILD.gn
+@@ -58,6 +58,7 @@
+ 
+   deps = [
+     "//base",
++    "//build:blink_buildflags",
+     "//third_party/sqlite",
+   ]
+ 
+diff --git a/sql/database.cc b/sql/database.cc
+--- a/sql/database.cc
++++ b/sql/database.cc
+@@ -57,6 +57,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "base/tracing/protos/chrome_track_event.pbzero.h"  // IWYU pragma: keep
+ #include "base/types/pass_key.h"
++#include "build/blink_buildflags.h"
+ #include "build/build_config.h"
+ #include "sql/database_memory_dump_provider.h"
+ #include "sql/initialization.h"
+@@ -81,6 +82,18 @@
+ 
+ namespace sql {
+ 
++namespace {
++
++// A suspended iOS app must not hold a file lock. Use shared locking and a
++// rollback journal, whose connection does not lock a -shm file.
++#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++constexpr bool kNeverHoldLongLocks = true;
++#else
++constexpr bool kNeverHoldLongLocks = false;
++#endif
++
++}  // namespace
++
+ // When enabled, don't commit or rollback transactions if they have already been
+ // rolled back by a statement error (e.g. SQLITE_FULL).
+ BASE_FEATURE(kCheckAutoCommitInCommitAndRollback,
+@@ -2273,7 +2286,7 @@
+   static_assert(
+       SQLITE_DEFAULT_LOCKING_MODE == 1,
+       "Chrome assumes SQLite is configured to default to EXCLUSIVE locking");
+-  if (!options_.exclusive_locking_) {
++  if (!options_.exclusive_locking_ || kNeverHoldLongLocks) {
+     if (!Execute("PRAGMA locking_mode=NORMAL")) {
+       RecordOpenDatabaseFailureReason(
+           histogram_tag_, OpenDatabaseFailedReason::kLockingModeFailed);
+@@ -2789,6 +2802,9 @@
+ }
+ 
+ bool Database::UseWALMode() const {
++  if (kNeverHoldLongLocks) {
++    return false;
++  }
+ #if BUILDFLAG(IS_FUCHSIA)
+   // WAL mode is only enabled on Fuchsia for databases with exclusive
+   // locking, because this case does not require shared memory support.

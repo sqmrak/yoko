@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yoko font and frame test</title>
+<style>
+    :root { color-scheme: light dark }
+    .numbers { font: 24px system-ui, serif }
+</style>
+<p class="numbers">0123456789 12:34 3.14 1️⃣</p>
+<p id="scheme"></p>
+<pre id="result">running</pre>
+<div style="height:200vh">Helvetica</div>
+<script>
+const dark = matchMedia("(prefers-color-scheme: dark)");
+function showScheme() {
+    document.getElementById("scheme").textContent = dark.matches ? "dark" : "light";
+}
+dark.addEventListener("change", showScheme);
+showScheme();
+async function run() {
+    const result = document.getElementById("result");
+    const sample = document.querySelector("div");
+    const frame = () => new Promise(requestAnimationFrame);
+    try {
+        let previous = await frame();
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        context.font = "24px Helvetica";
+        const digits = "0123456789 12:34 3.14";
+        const reference = context.measureText(digits);
+        const width = reference.width;
+        for (const family of ["Apple Color Emoji", "applecoloremoji"]) {
+            context.font = '24px "' + family + '", Helvetica';
+            const actual = context.measureText(digits);
+            if (actual.width !== width || actual.actualBoundingBoxAscent !== reference.actualBoundingBoxAscent ||
+                actual.actualBoundingBoxDescent !== reference.actualBoundingBoxDescent)
+                throw Error("wrong digit metrics for " + family);
+            context.fillText(digits + " 1️⃣", 0, 32);
+        }
+        context.font = "24px system-ui, serif";
+        if (!width || context.measureText(digits).width !== width)
+            throw Error("system-ui digits did not use Helvetica");
+        context.font = "24px Helvetica";
+        const expected = context.measureText("Yoko 123").width;
+        for (const spelling of ["helvetica", "HELVETICA", "HeLvEtIcA"]) {
+            context.font = "24px " + spelling + ", Courier";
+            if (context.measureText("Yoko 123").width !== expected)
+                throw Error("wrong family for " + spelling);
+        }
+        context.font = "24px YokoMissingFamily, Helvetica";
+        if (!expected || context.measureText("Yoko 123").width !== expected)
+            throw Error("missing family did not fall back to Helvetica");
+        for (const family of ["Helvetica", "helvetica neue", "YokoMissingFamily, Helvetica", "Courier", "Times New Roman", "Helvetica"]) {
+            sample.style.fontFamily = family;
+            sample.textContent = family + " Привет 日本語 中文 😀 ❤️ 🇯🇵 👍🏽";
+            if (!sample.offsetHeight)
+                throw Error("empty text layout");
+            await document.fonts.ready;
+            const current = await frame();
+            if (current <= previous)
+                throw Error("frame clock stopped");
+            previous = current;
+        }
+        scrollTo(0, 100);
+        await frame();
+        if (!scrollY)
+            throw Error("page did not scroll");
+        scrollTo(0, 0);
+        result.textContent = "pass";
+    } catch (error) {
+        result.textContent = String(error);
+    }
+    await fetch("?result=" + encodeURIComponent(result.textContent), {cache: "no-store"});
+}
+run();
+</script>

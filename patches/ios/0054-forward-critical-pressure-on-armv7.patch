@@ -1,0 +1,23 @@
+diff --git a/content/renderer/blink_isolates_pressure_listener.cc b/content/renderer/blink_isolates_pressure_listener.cc
+--- a/content/renderer/blink_isolates_pressure_listener.cc
++++ b/content/renderer/blink_isolates_pressure_listener.cc
+@@ -6,7 +6,7 @@
+ 
+ #include "base/feature_list.h"
+ #include "content/common/buildflags.h"
+-// #include "build/build_config.h"
++#include "build/build_config.h"
+ #include "content/public/common/content_features.h"
+ #include "third_party/blink/public/web/blink.h"
+ #include "v8/include/v8-isolate.h"
+@@ -26,7 +26,9 @@
+   v8::MemoryPressureLevel v8_memory_pressure_level =
+       static_cast<v8::MemoryPressureLevel>(level);
+ 
+-#if !BUILDFLAG(ALLOW_CRITICAL_MEMORY_PRESSURE_HANDLING_IN_FOREGROUND)
++// incremental marking alone cannot reclaim armv7 address space before the next direct map
++#if !BUILDFLAG(ALLOW_CRITICAL_MEMORY_PRESSURE_HANDLING_IN_FOREGROUND) && \
++    !(BUILDFLAG(IS_IOS) && defined(ARCH_CPU_ARMEL))
+   // In order to reduce performance impact, translate critical level to
+   // moderate level for foreground renderer.
+   if (is_renderer_visible_ &&

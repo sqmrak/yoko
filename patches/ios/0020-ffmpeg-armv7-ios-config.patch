@@ -1,0 +1,401 @@
+diff --git a/media/media_options.gni b/media/media_options.gni
+--- a/media/media_options.gni
++++ b/media/media_options.gni
+@@ -42,11 +42,7 @@
+   # Enable usage of FFmpeg within the media library. Used for most software
+   # based decoding, demuxing, and sometimes optimized FFTs. If disabled,
+   # implementors must provide their own demuxers and decoders.
+-  #
+-  # The 32-bit iOS configuration has not been generated into the build yet;
+-  # the slice builds with VideoToolbox only and pages are told H.264 is the
+-  # codec to send.
+-  media_use_ffmpeg = !(is_ios && current_cpu == "arm")
++  media_use_ffmpeg = true
+ 
+   # Offer pages only H.264 video. VP8, VP9, AV1 and HEVC then report as
+   # unsupported through canPlayType and MediaSource, so a site with a choice
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/config_components.h b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/config_components.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/config_components.h
+@@ -0,0 +1,6 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The component selection is the same as the arm64 iOS build.
++#include "../arm64/config_components.h"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/config.h b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/config.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/config.h
+@@ -0,0 +1,112 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The armv7 iOS FFmpeg configuration. The platform and component sets are
++// those of the arm64 iOS build; the architecture values below describe the
++// Cortex-A8 and earlier 32-bit parts.
++#ifndef YOKO_FFMPEG_IOS_ARMV7_CONFIG_H
++#define YOKO_FFMPEG_IOS_ARMV7_CONFIG_H
++
++#include "../arm64/config.h"
++
++#undef AS_ARCH_LEVEL
++#undef ARCH_AARCH64
++#define ARCH_AARCH64 0
++#undef ARCH_ARM
++#define ARCH_ARM 1
++#undef CONFIG_THUMB
++#define CONFIG_THUMB 1
++#undef HAVE_ALIGNED_STACK
++#define HAVE_ALIGNED_STACK 0
++#undef HAVE_ARMV5TE
++#define HAVE_ARMV5TE 1
++#undef HAVE_ARMV5TE_EXTERNAL
++#define HAVE_ARMV5TE_EXTERNAL 1
++#undef HAVE_ARMV5TE_INLINE
++#define HAVE_ARMV5TE_INLINE 1
++#undef HAVE_ARMV6
++#define HAVE_ARMV6 1
++#undef HAVE_ARMV6T2
++#define HAVE_ARMV6T2 1
++#undef HAVE_ARMV6T2_EXTERNAL
++#define HAVE_ARMV6T2_EXTERNAL 1
++#undef HAVE_ARMV6T2_INLINE
++#define HAVE_ARMV6T2_INLINE 1
++#undef HAVE_ARMV6_EXTERNAL
++#define HAVE_ARMV6_EXTERNAL 1
++#undef HAVE_ARMV6_INLINE
++#define HAVE_ARMV6_INLINE 1
++#undef HAVE_ARMV8
++#define HAVE_ARMV8 0
++#undef HAVE_ARMV8_EXTERNAL
++#define HAVE_ARMV8_EXTERNAL 0
++#undef HAVE_ARMV8_INLINE
++#define HAVE_ARMV8_INLINE 0
++#undef HAVE_ARM_CRC
++#define HAVE_ARM_CRC 0
++#undef HAVE_ARM_CRC_INLINE
++#define HAVE_ARM_CRC_INLINE 0
++#undef HAVE_ASM_MOD_Q
++#define HAVE_ASM_MOD_Q 1
++#undef HAVE_AS_ARCH_DIRECTIVE
++#define HAVE_AS_ARCH_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_AES_DIRECTIVE
++#define HAVE_AS_ARCHEXT_AES_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_CRC_DIRECTIVE
++#define HAVE_AS_ARCHEXT_CRC_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE
++#define HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_I8MM_DIRECTIVE
++#define HAVE_AS_ARCHEXT_I8MM_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SHA3_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SHA3_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SME2_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SME2_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SME_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SME_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SME_I16I64_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SME_I16I64_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SVE2_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SVE2_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SVE_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SVE_DIRECTIVE 0
++#undef HAVE_DOTPROD
++#define HAVE_DOTPROD 0
++#undef HAVE_DOTPROD_INLINE
++#define HAVE_DOTPROD_INLINE 0
++#undef HAVE_EOR3
++#define HAVE_EOR3 0
++#undef HAVE_EOR3_INLINE
++#define HAVE_EOR3_INLINE 0
++#undef HAVE_FAST_64BIT
++#define HAVE_FAST_64BIT 0
++#undef HAVE_I8MM
++#define HAVE_I8MM 0
++#undef HAVE_PMULL
++#define HAVE_PMULL 0
++#undef HAVE_PMULL_INLINE
++#define HAVE_PMULL_INLINE 0
++#undef HAVE_SETEND
++#define HAVE_SETEND 1
++#undef HAVE_SETEND_EXTERNAL
++#define HAVE_SETEND_EXTERNAL 1
++#undef HAVE_SETEND_INLINE
++#define HAVE_SETEND_INLINE 1
++#undef HAVE_SME
++#define HAVE_SME 0
++#undef HAVE_SME2
++#define HAVE_SME2 0
++#undef HAVE_SME_I16I64
++#define HAVE_SME_I16I64 0
++#undef HAVE_SVE
++#define HAVE_SVE 0
++#undef HAVE_SVE2
++#define HAVE_SVE2 0
++#undef HAVE_VFPV3
++#define HAVE_VFPV3 1
++#undef HAVE_VFPV3_EXTERNAL
++#define HAVE_VFPV3_EXTERNAL 1
++#undef HAVE_VFPV3_INLINE
++#define HAVE_VFPV3_INLINE 1
++#endif  // YOKO_FFMPEG_IOS_ARMV7_CONFIG_H
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/bsf_list.c b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/bsf_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/bsf_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavcodec/bsf_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/codec_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/codec_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavcodec/codec_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/parser_list.c b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/parser_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavcodec/parser_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavcodec/parser_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/demuxer_list.c b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/demuxer_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/demuxer_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavformat/demuxer_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/muxer_list.c b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/muxer_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/muxer_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavformat/muxer_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/protocol_list.c b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/protocol_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavformat/protocol_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavformat/protocol_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavutil/avconfig.h b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavutil/avconfig.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavutil/avconfig.h
+@@ -0,0 +1 @@
++#include "../../arm64/libavutil/avconfig.h"
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavutil/ffversion.h b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavutil/ffversion.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chrome/ios/arm-neon/libavutil/ffversion.h
+@@ -0,0 +1 @@
++#include "../../arm64/libavutil/ffversion.h"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/config_components.h b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/config_components.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/config_components.h
+@@ -0,0 +1,6 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The component selection is the same as the arm64 iOS build.
++#include "../arm64/config_components.h"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/config.h b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/config.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/config.h
+@@ -0,0 +1,112 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The armv7 iOS FFmpeg configuration. The platform and component sets are
++// those of the arm64 iOS build; the architecture values below describe the
++// Cortex-A8 and earlier 32-bit parts.
++#ifndef YOKO_FFMPEG_IOS_ARMV7_CONFIG_H
++#define YOKO_FFMPEG_IOS_ARMV7_CONFIG_H
++
++#include "../arm64/config.h"
++
++#undef AS_ARCH_LEVEL
++#undef ARCH_AARCH64
++#define ARCH_AARCH64 0
++#undef ARCH_ARM
++#define ARCH_ARM 1
++#undef CONFIG_THUMB
++#define CONFIG_THUMB 1
++#undef HAVE_ALIGNED_STACK
++#define HAVE_ALIGNED_STACK 0
++#undef HAVE_ARMV5TE
++#define HAVE_ARMV5TE 1
++#undef HAVE_ARMV5TE_EXTERNAL
++#define HAVE_ARMV5TE_EXTERNAL 1
++#undef HAVE_ARMV5TE_INLINE
++#define HAVE_ARMV5TE_INLINE 1
++#undef HAVE_ARMV6
++#define HAVE_ARMV6 1
++#undef HAVE_ARMV6T2
++#define HAVE_ARMV6T2 1
++#undef HAVE_ARMV6T2_EXTERNAL
++#define HAVE_ARMV6T2_EXTERNAL 1
++#undef HAVE_ARMV6T2_INLINE
++#define HAVE_ARMV6T2_INLINE 1
++#undef HAVE_ARMV6_EXTERNAL
++#define HAVE_ARMV6_EXTERNAL 1
++#undef HAVE_ARMV6_INLINE
++#define HAVE_ARMV6_INLINE 1
++#undef HAVE_ARMV8
++#define HAVE_ARMV8 0
++#undef HAVE_ARMV8_EXTERNAL
++#define HAVE_ARMV8_EXTERNAL 0
++#undef HAVE_ARMV8_INLINE
++#define HAVE_ARMV8_INLINE 0
++#undef HAVE_ARM_CRC
++#define HAVE_ARM_CRC 0
++#undef HAVE_ARM_CRC_INLINE
++#define HAVE_ARM_CRC_INLINE 0
++#undef HAVE_ASM_MOD_Q
++#define HAVE_ASM_MOD_Q 1
++#undef HAVE_AS_ARCH_DIRECTIVE
++#define HAVE_AS_ARCH_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_AES_DIRECTIVE
++#define HAVE_AS_ARCHEXT_AES_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_CRC_DIRECTIVE
++#define HAVE_AS_ARCHEXT_CRC_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE
++#define HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_I8MM_DIRECTIVE
++#define HAVE_AS_ARCHEXT_I8MM_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SHA3_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SHA3_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SME2_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SME2_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SME_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SME_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SME_I16I64_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SME_I16I64_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SVE2_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SVE2_DIRECTIVE 0
++#undef HAVE_AS_ARCHEXT_SVE_DIRECTIVE
++#define HAVE_AS_ARCHEXT_SVE_DIRECTIVE 0
++#undef HAVE_DOTPROD
++#define HAVE_DOTPROD 0
++#undef HAVE_DOTPROD_INLINE
++#define HAVE_DOTPROD_INLINE 0
++#undef HAVE_EOR3
++#define HAVE_EOR3 0
++#undef HAVE_EOR3_INLINE
++#define HAVE_EOR3_INLINE 0
++#undef HAVE_FAST_64BIT
++#define HAVE_FAST_64BIT 0
++#undef HAVE_I8MM
++#define HAVE_I8MM 0
++#undef HAVE_PMULL
++#define HAVE_PMULL 0
++#undef HAVE_PMULL_INLINE
++#define HAVE_PMULL_INLINE 0
++#undef HAVE_SETEND
++#define HAVE_SETEND 1
++#undef HAVE_SETEND_EXTERNAL
++#define HAVE_SETEND_EXTERNAL 1
++#undef HAVE_SETEND_INLINE
++#define HAVE_SETEND_INLINE 1
++#undef HAVE_SME
++#define HAVE_SME 0
++#undef HAVE_SME2
++#define HAVE_SME2 0
++#undef HAVE_SME_I16I64
++#define HAVE_SME_I16I64 0
++#undef HAVE_SVE
++#define HAVE_SVE 0
++#undef HAVE_SVE2
++#define HAVE_SVE2 0
++#undef HAVE_VFPV3
++#define HAVE_VFPV3 1
++#undef HAVE_VFPV3_EXTERNAL
++#define HAVE_VFPV3_EXTERNAL 1
++#undef HAVE_VFPV3_INLINE
++#define HAVE_VFPV3_INLINE 1
++#endif  // YOKO_FFMPEG_IOS_ARMV7_CONFIG_H
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/bsf_list.c b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/bsf_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/bsf_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavcodec/bsf_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/codec_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/codec_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavcodec/codec_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/parser_list.c b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/parser_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavcodec/parser_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavcodec/parser_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/demuxer_list.c b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/demuxer_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/demuxer_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavformat/demuxer_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/muxer_list.c b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/muxer_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/muxer_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavformat/muxer_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/protocol_list.c b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/protocol_list.c
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavformat/protocol_list.c
+@@ -0,0 +1 @@
++#include "../../arm64/libavformat/protocol_list.c"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavutil/avconfig.h b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavutil/avconfig.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavutil/avconfig.h
+@@ -0,0 +1 @@
++#include "../../arm64/libavutil/avconfig.h"
+diff --git a/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavutil/ffversion.h b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavutil/ffversion.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/ffmpeg/chromium/config/Chromium/ios/arm-neon/libavutil/ffversion.h
+@@ -0,0 +1 @@
++#include "../../arm64/libavutil/ffversion.h"
+diff --git a/third_party/ffmpeg/ffmpeg_generated.gni b/third_party/ffmpeg/ffmpeg_generated.gni
+--- a/third_party/ffmpeg/ffmpeg_generated.gni
++++ b/third_party/ffmpeg/ffmpeg_generated.gni
+@@ -474,7 +474,8 @@
+   ]
+ }
+ 
+-if (use_linux_config && current_cpu == "arm" && ffmpeg_branding == "Chrome") {
++if ((use_linux_config && current_cpu == "arm" && ffmpeg_branding == "Chrome") ||
++    (is_ios && current_cpu == "arm" && ffmpeg_branding == "Chrome")) {
+   ffmpeg_c_sources += [
+     "libavcodec/arm/h264chroma_init_arm.c",
+     "libavcodec/arm/h264dsp_init_arm.c",
+@@ -496,7 +497,8 @@
+ }
+ 
+ if ((is_android && current_cpu == "arm") ||
+-    (use_linux_config && current_cpu == "arm")) {
++    (use_linux_config && current_cpu == "arm") ||
++    (is_ios && current_cpu == "arm")) {
+   ffmpeg_c_sources += [
+     "libavcodec/arm/flacdsp_init_arm.c",
+     "libavcodec/arm/mpegaudiodsp_init_arm.c",
+@@ -554,7 +556,8 @@
+ }
+ 
+ if ((is_android && current_cpu == "arm" && ffmpeg_branding == "Chrome") ||
+-    (use_linux_config && current_cpu == "arm" && ffmpeg_branding == "Chrome")) {
++    (use_linux_config && current_cpu == "arm" && ffmpeg_branding == "Chrome") ||
++    (is_ios && current_cpu == "arm" && ffmpeg_branding == "Chrome")) {
+   ffmpeg_c_sources += [
+     "libavcodec/arm/aacpsdsp_init_arm.c",
+     "libavcodec/arm/sbrdsp_init_arm.c",

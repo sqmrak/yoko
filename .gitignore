@@ -1,0 +1,13 @@
+/build/
+/.work/
+__pycache__/
+*.pyc
+pgo/*.profdata
+pgo/cache/
+order/*.order
+
+/*.core
+/.DS_Store
+
+# local emoji artwork cannot be redistributed
+/app/fonts/AppleColorEmoji.ttf

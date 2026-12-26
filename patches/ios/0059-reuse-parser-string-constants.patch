@@ -1,0 +1,30 @@
+diff --git a/v8/src/ast/ast-value-factory.cc b/v8/src/ast/ast-value-factory.cc
+--- a/v8/src/ast/ast-value-factory.cc
++++ b/v8/src/ast/ast-value-factory.cc
+@@ -327,6 +327,14 @@
+ 
+ const AstRawString* AstValueFactory::GetOneByteStringInternal(
+     base::Vector<const uint8_t> literal) {
++  if (literal.empty()) return empty_string();
++  if (literal.length() == 6 && memcmp(literal.begin(), "length", 6) == 0) {
++    return length_string();
++  }
++  if (literal.length() == 9) {
++    if (memcmp(literal.begin(), "prototype", 9) == 0) return prototype_string();
++    if (memcmp(literal.begin(), "undefined", 9) == 0) return undefined_string();
++  }
+   if (literal.length() == 1) {
+     uint8_t key = literal[0];
+     if (key < AstStringConstants::kMaxOneCharStringValue) {
+@@ -340,6 +348,11 @@
+ 
+ const AstRawString* AstValueFactory::GetTwoByteStringInternal(
+     base::Vector<const uint16_t> literal) {
++  if (literal.empty()) return empty_string();
++  if (literal.length() == 1 &&
++      literal[0] < AstStringConstants::kMaxOneCharStringValue) {
++    return string_constants_->one_character_string(literal[0]);
++  }
+   uint32_t raw_hash_field = StringHasher::HashSequentialString<uint16_t>(
+       literal.begin(), literal.length(), hash_seed_);
+   return GetString(raw_hash_field, false,

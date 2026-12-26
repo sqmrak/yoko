@@ -1,0 +1,94 @@
+#ifndef YOKO_IOS_SHELL_YK_MEMORY_BUDGET_H
+#define YOKO_IOS_SHELL_YK_MEMORY_BUDGET_H
+
+#include <stdint.h>
+
+/* a 7 MB direct map also needs guard pages and up to one superpage of alignment */
+static inline unsigned yk_mapping_reserve(unsigned superpage_bytes) {
+    return 5 * superpage_bytes;
+}
+
+static inline int yk_small_address_space(uint64_t physical_bytes) {
+    return physical_bytes > 0 && physical_bytes < 768ULL * 1024 * 1024;
+}
+
+static inline int yk_large_heap(uint64_t physical_bytes) {
+    return physical_bytes >= (1536ULL << 20);
+}
+
+static inline const char *yk_arm64_v8_flags(uint64_t physical_bytes, unsigned cores) {
+    if (physical_bytes < (768ULL << 20))
+        return "";
+    if (!yk_large_heap(physical_bytes))
+        return "--no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=250"
+               " --concurrent-maglev-max-threads=1 --concurrent-turbofan-max-threads=1"
+               " --concurrent-marking-max-worker-num=1 --concurrent-recompilation-queue-length=3";
+    /* leave a core for the page when both compilation queues have work */
+    if (cores < 4)
+        return "--no-optimize-for-size --max-semi-space-size=4 --invocation-count-for-maglev=200"
+               " --concurrent-maglev-max-threads=1 --concurrent-turbofan-max-threads=1"
+               " --no-concurrent-sparkplug --baseline-batch-compilation-threshold=2048"
+               " --concurrent-marking-max-worker-num=1 --concurrent-recompilation-queue-length=3";
+    return "--no-optimize-for-size --invocation-count-for-maglev=200"
+           " --concurrent-maglev-max-threads=2 --concurrent-turbofan-max-threads=2";
+}
+
+static inline const char *yk_armv7_v8_flags(uint64_t physical_bytes, int unrestricted_jit) {
+    /* Chromium enables size mode on low-memory devices, forcing 1 MB semi-spaces */
+    if (physical_bytes <= (384ULL << 20))
+        return " --optimize-for-size --no-concurrent-recompilation --no-concurrent-sparkplug"
+               " --no-concurrent-marking --no-concurrent-sweeping";
+    /* fixed JIT regions cannot grow to absorb queued compilation jobs */
+    if (!unrestricted_jit)
+        return " --no-optimize-for-size --max-semi-space-size=2"
+               " --no-concurrent-recompilation --no-concurrent-sparkplug"
+               " --no-concurrent-marking --no-concurrent-sweeping";
+    if (!yk_small_address_space(physical_bytes))
+        return " --no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=250"
+               " --concurrent-marking-max-worker-num=1 --concurrent-recompilation-queue-length=3";
+    /* keep short bursts in Maglev before spending a second core on TurboFan */
+    return " --no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=250"
+           " --invocation-count-for-turbofan=6000 --flush-baseline-code --bytecode-old-age=3"
+           " --concurrent-maglev-max-threads=1 --concurrent-turbofan-max-threads=1"
+           " --concurrent-recompilation-queue-length=2 --no-concurrent-sparkplug"
+           " --baseline-batch-compilation-threshold=2048"
+           " --no-concurrent-marking --no-concurrent-sweeping";
+}
+
+/* cap tile memory on iOS 6 after SGX faults in presentRenderbuffer: */
+static inline int yk_limit_sgx_memory(double cf_version, double ios6, double ios7) {
+    return cf_version >= ios6 && cf_version < ios7;
+}
+
+/* leave room for the compositor and the tab grid in the last 160 MB
+   if you find any spare RAM in here, please put it back */
+static inline int yk_allow_preview(unsigned virtual_mb) {
+    return virtual_mb < 864;
+}
+
+/* keep the critical threshold armed until a collection frees a full growth step */
+static inline unsigned yk_reclaim_baseline(unsigned virtual_mb, unsigned last_mb) {
+    if (virtual_mb >= last_mb)
+        return last_mb;
+    if (virtual_mb < 768)
+        return 0;
+    if (last_mb >= 896 && virtual_mb < 896 && virtual_mb >= 888)
+        return 896;
+    if (!yk_allow_preview(last_mb) && yk_allow_preview(virtual_mb) && virtual_mb >= 840)
+        return 864;
+    return virtual_mb;
+}
+
+/* on armv7 a 2 MB allocation can fail below 1 GB even with free physical pages */
+static inline int yk_reclaim_memory(unsigned virtual_mb, unsigned last_mb) {
+    if (virtual_mb < 800)
+        return 0;
+    if (virtual_mb >= 896 && last_mb < 896)
+        return 1;
+    if (!yk_allow_preview(virtual_mb) && yk_allow_preview(last_mb))
+        return 1;
+    unsigned growth_mb = virtual_mb >= 896 ? 8 : 24;
+    return !last_mb || virtual_mb >= last_mb + growth_mb;
+}
+
+#endif

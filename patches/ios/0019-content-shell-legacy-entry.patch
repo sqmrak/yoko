@@ -1,0 +1,66 @@
+diff --git a/content/shell/app/ios/shell_application_ios.h b/content/shell/app/ios/shell_application_ios.h
+--- a/content/shell/app/ios/shell_application_ios.h
++++ b/content/shell/app/ios/shell_application_ios.h
+@@ -5,22 +5,6 @@
+ #ifndef CONTENT_SHELL_APP_IOS_SHELL_APPLICATION_IOS_H_
+ #define CONTENT_SHELL_APP_IOS_SHELL_APPLICATION_IOS_H_
+ 
+-#ifdef __OBJC__
+-#import <UIKit/UIKit.h>
+-
+-NS_ASSUME_NONNULL_BEGIN
+-
+-@interface ShellAppSceneDelegate : UIResponder <UIWindowSceneDelegate>
+-@end
+-
+-// UIApplicationDelegate implementation for web_view_shell.
+-@interface ShellAppDelegate : UIResponder <UIApplicationDelegate>
+-
+-@end
+-
+-NS_ASSUME_NONNULL_END
+-#endif
+-
+ int RunShellApplication(int argc, const char* _Nullable* _Nullable argv);
+ 
+ #endif  // CONTENT_SHELL_APP_IOS_SHELL_APPLICATION_IOS_H_
+diff --git a/content/shell/app/shell_main.cc b/content/shell/app/shell_main.cc
+--- a/content/shell/app/shell_main.cc
++++ b/content/shell/app/shell_main.cc
+@@ -19,8 +19,6 @@
+ #include "build/ios_buildflags.h"                         // nogncheck
+ #include "content/public/common/content_switches.h"       // nogncheck
+ #include "content/shell/app/ios/shell_application_ios.h"
+-#include "content/shell/app/ios/web_tests_support_ios.h"
+-#include "content/shell/common/shell_switches.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -74,13 +72,8 @@
+ 
+   // The browser process has no --process-type argument.
+   if (type.empty()) {
+-    if (switches::IsRunWebTestsSwitchPresent()) {
+-      // We create a simple UIApplication to run the web tests.
+-      return RunWebTestsFromIOSApp(argc, argv);
+-    } else {
+-      // We will create the ContentMainRunner once the UIApplication is ready.
+-      return RunShellApplication(argc, argv);
+-    }
++    // The ContentMainRunner is created once UIApplication is ready.
++    return RunShellApplication(argc, argv);
+   } else {
+     content::ShellMainDelegate delegate;
+     content::ContentMainParams params(&delegate);
+diff --git a/content/shell/BUILD.gn b/content/shell/BUILD.gn
+--- a/content/shell/BUILD.gn
++++ b/content/shell/BUILD.gn
+@@ -126,8 +126,6 @@
+   if (is_ios) {
+     sources += [
+       "app/ios/shell_application_ios.h",
+-      "app/ios/web_tests_support_ios.h",
+-      "app/ios/web_tests_support_ios.mm",
+     ]
+ 
+     if (target_platform == "tvos") {

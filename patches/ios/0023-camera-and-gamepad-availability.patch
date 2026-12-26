@@ -1,0 +1,72 @@
+diff --git a/device/gamepad/game_controller_data_fetcher_mac.h b/device/gamepad/game_controller_data_fetcher_mac.h
+--- a/device/gamepad/game_controller_data_fetcher_mac.h
++++ b/device/gamepad/game_controller_data_fetcher_mac.h
+@@ -26,6 +26,9 @@
+       delete;
+   ~GameControllerDataFetcherMac() override;
+ 
++  // Whether this system has the controller features the fetcher uses.
++  static bool IsAvailable();
++
+   // GamepadDataFetcher implementation.
+   void OnAddedToProvider() override;
+   GamepadSource source() override;
+diff --git a/device/gamepad/game_controller_data_fetcher_mac.mm b/device/gamepad/game_controller_data_fetcher_mac.mm
+--- a/device/gamepad/game_controller_data_fetcher_mac.mm
++++ b/device/gamepad/game_controller_data_fetcher_mac.mm
+@@ -275,6 +275,19 @@
+   [[NSNotificationCenter defaultCenter] removeObserver:handler];
+ }
+ 
++// The product category, haptics, and extended menu and home buttons came in
++// iOS 13 and 14. A controller on an older system would be sent a selector it
++// does not know; the framework itself is iOS 7's, and without it the names
++// of its notifications are null (weak imports), which any page asking for
++// gamepads would register with at address zero.
++// static
++bool GameControllerDataFetcherMac::IsAvailable() {
++  if (@available(iOS 14, *)) {
++    return true;
++  }
++  return false;
++}
++
+ GameControllerDataFetcherMac::GameControllerDataFetcherMac()
+     : impl_(std::make_unique<GameControllerDataFetcherMacImpl>(this)),
+       main_task_runner_(base::SingleThreadTaskRunner::GetCurrentDefault()) {}
+diff --git a/device/gamepad/gamepad_platform_data_fetcher.h b/device/gamepad/gamepad_platform_data_fetcher.h
+--- a/device/gamepad/gamepad_platform_data_fetcher.h
++++ b/device/gamepad/gamepad_platform_data_fetcher.h
+@@ -55,7 +55,9 @@
+ 
+ #elif BUILDFLAG(IS_APPLE)
+ 
+-  manager->AddFactory(new GameControllerDataFetcherMac::Factory());
++  if (GameControllerDataFetcherMac::IsAvailable()) {
++    manager->AddFactory(new GameControllerDataFetcherMac::Factory());
++  }
+ #if BUILDFLAG(IS_MAC)
+   manager->AddFactory(new GamepadPlatformDataFetcherMac::Factory());
+   manager->AddFactory(new NintendoDataFetcher::Factory());
+diff --git a/media/base/mac/video_capture_device_avfoundation_helpers.mm b/media/base/mac/video_capture_device_avfoundation_helpers.mm
+--- a/media/base/mac/video_capture_device_avfoundation_helpers.mm
++++ b/media/base/mac/video_capture_device_avfoundation_helpers.mm
+@@ -17,6 +17,18 @@
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+ NSArray<AVCaptureDevice*>* GetVideoCaptureDevices() {
++#if BUILDFLAG(IS_IOS)
++  // The discovery session and its device type names arrived in iOS 10; before
++  // them the names are null (weak imports) and a page's media device query
++  // would read one. The device list also asks each camera whether it is
++  // suspended, which is iOS 14's. The shell answers getUserMedia() with
++  // "not supported", so no camera is listed before iOS 14.
++  if (@available(iOS 14, *)) {
++  } else {
++    return @[];
++  }
++#endif
++
+   // Camera device types available on all apple platforms.
+   NSArray* captureDeviceTypes = @[ AVCaptureDeviceTypeBuiltInWideAngleCamera ];
+ 

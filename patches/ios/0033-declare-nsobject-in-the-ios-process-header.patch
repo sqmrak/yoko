@@ -1,0 +1,15 @@
+diff --git a/content/browser/child_process_launcher_helper.h b/content/browser/child_process_launcher_helper.h
+index acd23ab..3a5794e 100644
+--- a/content/browser/child_process_launcher_helper.h
++++ b/content/browser/child_process_launcher_helper.h
+@@ -53,6 +53,10 @@
+ #include "content/public/common/zygote/zygote_handle.h"  // nogncheck
+ #endif
+ 
++#if BUILDFLAG(IS_IOS) && defined(__OBJC__)
++@class NSObject;
++#endif
++
+ namespace base {
+ class CommandLine;
+ 

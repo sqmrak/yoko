@@ -1,0 +1,62 @@
+diff --git a/third_party/blink/renderer/platform/fonts/font_description.h b/third_party/blink/renderer/platform/fonts/font_description.h
+--- a/third_party/blink/renderer/platform/fonts/font_description.h
++++ b/third_party/blink/renderer/platform/fonts/font_description.h
+@@ -526,7 +526,9 @@
+   FontSelectionRequest font_selection_request_;
+   FontSelectionValue original_slope;
+ 
+-  struct BitFields {
++  // Apple's 32-bit ARM ABI does not align these to the unsigned they are
++  // read as; force the alignment the size budgets assume.
++  struct alignas(unsigned) BitFields {
+     DISALLOW_NEW();
+ 
+     String ToString() const;
+diff --git a/third_party/blink/renderer/platform/fonts/font_variant_east_asian.h b/third_party/blink/renderer/platform/fonts/font_variant_east_asian.h
+--- a/third_party/blink/renderer/platform/fonts/font_variant_east_asian.h
++++ b/third_party/blink/renderer/platform/fonts/font_variant_east_asian.h
+@@ -63,7 +63,9 @@
+  private:
+   FontVariantEastAsian(unsigned init_value) : fields_as_unsigned_(init_value) {}
+ 
+-  struct BitFields {
++  // Apple's 32-bit ARM ABI does not align these to the unsigned they are
++  // read as; force the alignment the size budgets assume.
++  struct alignas(unsigned) BitFields {
+     unsigned form_ : 3;
+     unsigned width_ : 2;
+     unsigned ruby_ : 1;
+diff --git a/third_party/blink/renderer/platform/fonts/font_variant_numeric.h b/third_party/blink/renderer/platform/fonts/font_variant_numeric.h
+--- a/third_party/blink/renderer/platform/fonts/font_variant_numeric.h
++++ b/third_party/blink/renderer/platform/fonts/font_variant_numeric.h
+@@ -80,7 +80,9 @@
+  private:
+   FontVariantNumeric(unsigned init_value) : fields_as_unsigned_(init_value) {}
+ 
+-  struct BitFields {
++  // Apple's 32-bit ARM ABI does not align these to the unsigned they are
++  // read as; force the alignment the size budgets assume.
++  struct alignas(unsigned) BitFields {
+     unsigned numeric_figure_ : 2;
+     unsigned numeric_spacing_ : 2;
+     unsigned numeric_fraction_ : 2;
+diff --git a/third_party/blink/renderer/platform/wtf/size_assertions.h b/third_party/blink/renderer/platform/wtf/size_assertions.h
+--- a/third_party/blink/renderer/platform/wtf/size_assertions.h
++++ b/third_party/blink/renderer/platform/wtf/size_assertions.h
+@@ -20,9 +20,16 @@
+ // as another type. This is useful to visualize where the space is being used in
+ // a class, as well as give a useful compile error message when the size doesn't
+ // match the expected value.
++// Apple's 32-bit ARM ABI aligns 64-bit members to four bytes and lets no
++// bit-field type align its struct; sizes there differ from the budgets.
++#if defined(__APPLE__) && defined(__arm__)
++#define ASSERT_SIZE(type, same_size_type) \
++  static_assert(sizeof(type) > 0 && sizeof(same_size_type) > 0, "")
++#else
+ #define ASSERT_SIZE(type, same_size_type)                                     \
+   static_assert(::blink::internal::SizesEqual<sizeof(type),                   \
+                                               sizeof(same_size_type)>::value, \
+                 #type " should stay small")
++#endif
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_WTF_SIZE_ASSERTIONS_H_

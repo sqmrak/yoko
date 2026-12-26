@@ -1,0 +1,112 @@
+# Yoko engine arguments for the 64-bit slice.
+# tools/engine/build.py renders @YOKO_...@ from the local toolchains and writes
+# this as out/yoko-arm64/args.gn. The executable links for iOS 7.0, the first
+# release with 64-bit devices.
+
+target_os = "ios"
+target_cpu = "arm64"
+target_environment = "device"
+target_platform = "iphoneos"
+
+use_blink = true
+is_debug = false
+dcheck_always_on = false
+is_component_build = false
+is_official_build = true
+use_thin_lto = false
+chrome_pgo_phase = 0
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+enable_dsyms = false
+treat_warnings_as_errors = false
+clang_use_chrome_plugins = false
+use_siso = false
+enable_precompiled_headers = false
+
+# compile and link SDKs differ. the compile SDK has the headers Chromium 150
+# is written for; the arm64 link SDK is made from the installed theos
+# iPhoneOS16.5 SDK, plus lenient stub frameworks for what only the compile SDK
+# has.
+# compiled for iOS 9.0 and linked for iOS 7.0: the older link floor makes
+# every framework a weak link and turns on the legacy runtime guards, as on
+# the armv7 slice. arm64 has native TLS, so emulated TLS stays off.
+ios_deployment_target = "9.0"
+ios_link_deployment_target = "7.0"
+ios_emulated_tls = false
+use_system_xcode = true
+ios_enable_code_signing = false
+ios_sdk_path = "@YOKO_SDK@"
+ios_link_sdk_path = "@YOKO_LINK_SDK@"
+ios_sdk_name = "iphoneos"
+ios_sdk_platform = "iPhoneOS"
+ios_sdk_version = "@YOKO_SDK_VERSION@"
+ios_sdk_build = "@YOKO_SDK_BUILD@"
+ios_sdk_platform_path = "@YOKO_SDK_PLATFORM_PATH@"
+ios_bin_path = "@YOKO_THEOS_BIN@/"
+ios_toolchains_path = "@YOKO_THEOS_TOOLCHAIN@"
+xcode_version = "@YOKO_XCODE_VERSION@"
+xcode_version_int = @YOKO_XCODE_VERSION_INT@
+xcode_version_verbatim = "@YOKO_XCODE_VERSION@"
+xcode_build = "@YOKO_XCODE_BUILD@"
+machine_os_build = "@YOKO_MACHINE_OS_BUILD@"
+use_clang_modules = false
+ios_crt_dir = "@YOKO_CRT_DIR@"
+
+# one process, no BrowserEngineKit. the content shell links yoko's own shell
+# source set into the executable; no upstream iOS application or delegate is
+# left in content_shell_lib.
+ios_use_browser_engine_kit = false
+ios_stack_profiler_enabled = false
+content_shell_product_name = "Yoko"
+content_shell_version = "150.0.7871.222"
+content_shell_major_version = "150"
+content_shell_crash_reporter = false
+use_crash_key_stubs = true
+
+# no V8 sandbox and no pointer-compression or cppgc cages. the build keeps
+# its address space small on 64-bit devices with little memory.
+v8_enable_sandbox = false
+v8_enable_pointer_compression = false
+cppgc_enable_caged_heap = false
+use_v8_context_snapshot = false
+
+# no Dawn, WebGPU, PDF or printing.
+use_dawn = false
+skia_use_dawn = false
+webnn_use_tflite = false
+webnn_use_litert = false
+enable_pdf = false
+enable_printing = false
+
+# H.264 and the platform codecs through FFmpeg's iOS arm64 configuration and
+# VideoToolbox. the pages are offered H.264 only.
+media_use_ffmpeg = true
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+media_decode_h264_video_only = true
+
+# ANGLE's OpenGL ES backend is the renderer here too; the patch series selects
+# it where Metal is absent.
+angle_enable_gl = true
+
+# certificates are verified with Chromium's verifier and the Chrome Root
+# Store, not the system trust store.
+chrome_root_store_only = true
+
+# no base test trace processor and no GWP-ASan through Crashpad.
+base_test_trace_processor = false
+enable_gwp_asan_malloc = false
+enable_gwp_asan_partitionalloc = false
+
+# speed and memory: builtins ordered by V8's profile, no backup-ref or
+# object-name overhead, and tracing left out.
+v8_enable_builtins_optimization = true
+enable_backup_ref_ptr_support = false
+cppgc_enable_object_names = false
+optional_trace_events_enabled = false
+angle_enable_platform_trace_events = false
+rtc_disable_trace_events = true
+
+# the host tools are built on Linux and the snapshot runs in an x86 V8.
+use_glib = false

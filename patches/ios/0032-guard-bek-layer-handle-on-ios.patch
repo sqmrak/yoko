@@ -1,0 +1,28 @@
+diff --git a/content/browser/child_process_launcher_helper_ios.mm b/content/browser/child_process_launcher_helper_ios.mm
+index 822a8b0..f5136b7 100644
+--- a/content/browser/child_process_launcher_helper_ios.mm
++++ b/content/browser/child_process_launcher_helper_ios.mm
+@@ -22,6 +22,7 @@
+ #include "base/path_service.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "base/threading/platform_thread.h"
++#include "build/blink_buildflags.h"
+ #include "content/browser/child_process_launcher.h"
+ #include "content/browser/child_process_launcher_helper_posix.h"
+ #include "content/public/browser/child_process_launcher_utils.h"
+@@ -313,6 +314,7 @@ void ChildProcessLauncherHelper::OnChildProcessStarted(
+           return;
+         }
+ 
++#if BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+         const char* message_type = xpc_dictionary_get_string(event, "message");
+         if (message_type && strcmp(message_type, "layerHandle") == 0) {
+           // We only expect this message from the GPU process.
+@@ -348,6 +350,7 @@ void ChildProcessLauncherHelper::OnChildProcessStarted(
+                   },
+                   view_handle, ca_layer_handle));
+         }
++#endif
+       });
+       xpc_connection_resume(xpc_connection);
+       xpc_object_t message = xpc_dictionary_create(nil, nil, 0);

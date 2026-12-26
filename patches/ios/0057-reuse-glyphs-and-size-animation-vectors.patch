@@ -1,0 +1,85 @@
+diff --git a/third_party/blink/renderer/core/animation/css/css_animations.cc b/third_party/blink/renderer/core/animation/css/css_animations.cc
+--- a/third_party/blink/renderer/core/animation/css/css_animations.cc
++++ b/third_party/blink/renderer/core/animation/css/css_animations.cc
+@@ -414,6 +414,7 @@
+   StringKeyframeVector keyframes;
+   const HeapVector<Member<StyleRuleKeyframe>>& style_keyframes =
+       keyframes_rule->Keyframes();
++  keyframes.reserve(style_keyframes.size());
+   for (const StyleRuleKeyframe* style_keyframe : style_keyframes) {
+     auto* keyframe = MakeGarbageCollected<StringKeyframe>(tree_scope);
+     const Vector<KeyframeOffset>& offsets = style_keyframe->Keys();
+@@ -3422,6 +3423,8 @@
+   }
+ 
+   HeapVector<Member<const InertEffect>> new_effects;
++  new_effects.reserve(update.NewAnimations().size() +
++                      update.AnimationsWithUpdates().size());
+   for (const auto& new_animation : update.NewAnimations())
+     new_effects.push_back(new_animation.effect);
+ 
+@@ -3448,6 +3451,7 @@
+         effect_stack, nullptr, nullptr, KeyframeEffect::kTransitionPriority);
+   } else {
+     HeapVector<Member<const InertEffect>> new_transitions;
++    new_transitions.reserve(update.NewTransitions().size());
+     for (const auto& entry : update.NewTransitions())
+       new_transitions.push_back(entry.value->effect.Get());
+ 
+diff --git a/third_party/blink/renderer/core/layout/svg/layout_svg_shape.cc b/third_party/blink/renderer/core/layout/svg/layout_svg_shape.cc
+--- a/third_party/blink/renderer/core/layout/svg/layout_svg_shape.cc
++++ b/third_party/blink/renderer/core/layout/svg/layout_svg_shape.cc
+@@ -342,10 +342,12 @@
+ SVGLayoutResult LayoutSVGShape::UpdateSVGLayout(
+     const SVGLayoutInfo& layout_info) {
+   NOT_DESTROYED();
++  const bool relative_stroke =
++      ComputeStrokeHasRelativeLengths(StyleRef());
+   if (layout_info.viewport_changed) {
+     if (geometry_depends_on_viewport_) {
+       SetNeedsShapeUpdate();
+-    } else if (ComputeStrokeHasRelativeLengths(StyleRef())) {
++    } else if (relative_stroke) {
+       needs_boundaries_update_ = true;
+     }
+   }
+@@ -379,8 +381,7 @@
+   }
+ 
+   const bool has_viewport_dependence =
+-      geometry_depends_on_viewport_ ||
+-      ComputeStrokeHasRelativeLengths(StyleRef()) ||
++      geometry_depends_on_viewport_ || relative_stroke ||
+       (transform_uses_reference_box_ &&
+        StyleRef().TransformBox() == ETransformBox::kViewBox);
+ 
+diff --git a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
+--- a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
++++ b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
+@@ -1031,6 +1031,26 @@
+     SkASSERT(uni.size() == glyphs.size());
+     const int count = SkToInt(uni.size());
+ 
++#ifdef SK_BUILD_FOR_IOS
++    if (count == 1 && static_cast<unsigned>(uni[0]) < 0xd800) {
++        struct Entry {
++            SkTypefaceID face;
++            UniChar character;
++            SkGlyphID glyph;
++        };
++        static thread_local Entry cache[128] = {};
++        const UniChar character = static_cast<UniChar>(uni[0]);
++        Entry& entry = cache[(character ^ this->uniqueID()) & 127];
++        if (entry.face != this->uniqueID() || entry.character != character) {
++            SkGlyphID glyph = 0;
++            CTFontGetGlyphsForCharacters(fFontRef.get(), &character, &glyph, 1);
++            entry = {this->uniqueID(), character, glyph};
++        }
++        glyphs[0] = entry.glyph;
++        return;
++    }
++#endif
++
+     // Undocumented behavior of CTFontGetGlyphsForCharacters with non-bmp code points:
+     // When a surrogate pair is detected, the glyph index used is the index of the high surrogate.
+     // It is documented that if a mapping is unavailable, the glyph will be set to 0.

@@ -1,0 +1,235 @@
+diff --git a/components/viz/service/BUILD.gn b/components/viz/service/BUILD.gn
+--- a/components/viz/service/BUILD.gn
++++ b/components/viz/service/BUILD.gn
+@@ -401,9 +401,16 @@
+ 
+   if (is_ios) {
+     sources += [
++      "display_embedder/software_output_device_ios.h",
++      "display_embedder/software_output_device_ios.mm",
+       "frame_sinks/external_begin_frame_source_mojo_ios.cc",
+       "frame_sinks/external_begin_frame_source_mojo_ios.h",
+     ]
++    frameworks += [
++      "CoreGraphics.framework",
++      "QuartzCore.framework",
++      "UIKit.framework",
++    ]
+   } else {
+     sources += [
+       "frame_sinks/external_begin_frame_source_mojo.cc",
+diff --git a/components/viz/service/display_embedder/output_surface_provider_impl.cc b/components/viz/service/display_embedder/output_surface_provider_impl.cc
+--- a/components/viz/service/display_embedder/output_surface_provider_impl.cc
++++ b/components/viz/service/display_embedder/output_surface_provider_impl.cc
+@@ -41,6 +41,11 @@
+ #include "components/viz/service/display_embedder/software_output_device_mac.h"
+ #endif
+ 
++#if BUILDFLAG(IS_IOS)
++#include "build/blink_buildflags.h"
++#include "components/viz/service/display_embedder/software_output_device_ios.h"
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "ui/base/cocoa/remote_layer_api.h"
+ #endif
+@@ -153,6 +158,12 @@
+     display_client->AddChildWindowToBrowser(child_hwnd);
+   }
+   return device;
++#elif BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK) && \
++    !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++  // The compositor and the web view share the process, so a frame can be
++  // copied into the view's layer directly.
++  return std::make_unique<SoftwareOutputDeviceIOS>(task_runner_,
++                                                   surface_handle);
+ #elif BUILDFLAG(IS_APPLE)
+   return std::make_unique<SoftwareOutputDeviceMac>(task_runner_);
+ #elif BUILDFLAG(IS_ANDROID)
+diff --git a/components/viz/service/display_embedder/software_output_device_ios.h b/components/viz/service/display_embedder/software_output_device_ios.h
+new file mode 100644
+--- /dev/null
++++ b/components/viz/service/display_embedder/software_output_device_ios.h
+@@ -0,0 +1,37 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef COMPONENTS_VIZ_SERVICE_DISPLAY_EMBEDDER_SOFTWARE_OUTPUT_DEVICE_IOS_H_
++#define COMPONENTS_VIZ_SERVICE_DISPLAY_EMBEDDER_SOFTWARE_OUTPUT_DEVICE_IOS_H_
++
++#include <stdint.h>
++
++#include "base/task/sequenced_task_runner.h"
++#include "components/viz/service/display/software_output_device.h"
++#include "components/viz/service/viz_service_export.h"
++#include "gpu/ipc/common/surface_handle.h"
++
++namespace viz {
++
++// Draws each software frame into the layer of the web view named by the
++// surface handle. iOS 5's layers do not take IOSurfaces, so the pixels are
++// copied into a CGImage instead.
++class VIZ_SERVICE_EXPORT SoftwareOutputDeviceIOS : public SoftwareOutputDevice {
++ public:
++  SoftwareOutputDeviceIOS(scoped_refptr<base::SequencedTaskRunner> task_runner,
++                          gpu::SurfaceHandle surface_handle);
++  SoftwareOutputDeviceIOS(const SoftwareOutputDeviceIOS&) = delete;
++  SoftwareOutputDeviceIOS& operator=(const SoftwareOutputDeviceIOS&) = delete;
++  ~SoftwareOutputDeviceIOS() override;
++
++  // SoftwareOutputDevice:
++  void EndPaint() override;
++
++ private:
++  const gpu::SurfaceHandle surface_handle_;
++};
++
++}  // namespace viz
++
++#endif  // COMPONENTS_VIZ_SERVICE_DISPLAY_EMBEDDER_SOFTWARE_OUTPUT_DEVICE_IOS_H_
+diff --git a/components/viz/service/display_embedder/software_output_device_ios.mm b/components/viz/service/display_embedder/software_output_device_ios.mm
+new file mode 100644
+--- /dev/null
++++ b/components/viz/service/display_embedder/software_output_device_ios.mm
+@@ -0,0 +1,79 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "components/viz/service/display_embedder/software_output_device_ios.h"
++
++#import <CoreGraphics/CoreGraphics.h>
++#import <QuartzCore/QuartzCore.h>
++#import <UIKit/UIKit.h>
++
++#include <utility>
++
++#include "base/trace_event/trace_event.h"
++#include "third_party/skia/include/core/SkPixmap.h"
++#include "third_party/skia/include/core/SkSurface.h"
++#import "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
++
++namespace viz {
++
++SoftwareOutputDeviceIOS::SoftwareOutputDeviceIOS(
++    scoped_refptr<base::SequencedTaskRunner> task_runner,
++    gpu::SurfaceHandle surface_handle)
++    : SoftwareOutputDevice(std::move(task_runner)),
++      surface_handle_(surface_handle) {}
++
++SoftwareOutputDeviceIOS::~SoftwareOutputDeviceIOS() = default;
++
++void SoftwareOutputDeviceIOS::EndPaint() {
++  SoftwareOutputDevice::EndPaint();
++  if (!surface_) {
++    return;
++  }
++  SkPixmap pixmap;
++  if (!surface_->peekPixels(&pixmap)) {
++    return;
++  }
++  TRACE_EVENT0("viz", "SoftwareOutputDeviceIOS::EndPaint");
++
++  // The layer holds this image until the next frame, so the image needs its
++  // own pixels; the surface is reused by the next paint.
++  CFDataRef pixels = CFDataCreate(
++      kCFAllocatorDefault, static_cast<const UInt8*>(pixmap.addr()),
++      pixmap.computeByteSize());
++  if (!pixels) {
++    return;
++  }
++  CGDataProviderRef provider = CGDataProviderCreateWithCFData(pixels);
++  CFRelease(pixels);
++  if (!provider) {
++    return;
++  }
++  CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
++  CGImageRef image = CGImageCreate(
++      pixmap.width(), pixmap.height(), 8, 32, pixmap.rowBytes(), rgb,
++      kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, provider,
++      nullptr, false, kCGRenderingIntentDefault);
++  CGColorSpaceRelease(rgb);
++  CGDataProviderRelease(provider);
++  if (!image) {
++    return;
++  }
++
++  const uint64_t view_handle = static_cast<uint64_t>(surface_handle_);
++  dispatch_async(dispatch_get_main_queue(), ^{
++    CALayerFrameSinkProvider* view =
++        [CALayerFrameSinkProvider lookupByHandle:view_handle];
++    if (view) {
++      [CATransaction begin];
++      [CATransaction setDisableActions:YES];
++      view.layer.contentsScale = UIScreen.mainScreen.scale;
++      view.layer.contentsGravity = kCAGravityResize;
++      view.layer.contents = (__bridge id)image;
++      [CATransaction commit];
++    }
++    CGImageRelease(image);
++  });
++}
++
++}  // namespace viz
+diff --git a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+--- a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
++++ b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+@@ -922,7 +922,9 @@
+   if (display_client_)
+     display_client_->OnDisplayReceivedCALayerParams(std::move(ca_layer_params));
+ 
++#if BUILDFLAG(IS_MAC)
+   external_begin_frame_source()->DidReceiveNewCALayerParams();
++#endif
+ #else
+   NOTREACHED();
+ #endif
+diff --git a/ui/accelerated_widget_mac/BUILD.gn b/ui/accelerated_widget_mac/BUILD.gn
+--- a/ui/accelerated_widget_mac/BUILD.gn
++++ b/ui/accelerated_widget_mac/BUILD.gn
+@@ -38,7 +38,7 @@
+       "ca_layer_frame_sink_provider.mm",
+     ]
+ 
+-    if (target_platform == "iphoneos") {
++    if (target_platform == "iphoneos" && ios_use_browser_engine_kit) {
+       frameworks += [ "BrowserEngineKit.framework" ]
+     }
+ 
+@@ -74,6 +74,7 @@
+ 
+   deps = [
+     "//base",
++    "//build:blink_buildflags",
+     "//build:ios_buildflags",
+     "//components/metal_util",
+     "//media",
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
+@@ -7,18 +7,21 @@
+ 
+ #include <UIKit/UIKit.h>
+ 
++#include "build/blink_buildflags.h"
+ #include "build/build_config.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+ #include <BrowserEngineKit/BrowserEngineKit.h>
+-#endif  // !BUILDFLAG(IS_IOS_TVOS)
++#endif
+ 
+ namespace ui {
+ class CALayerFrameSink;
+ }
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++// Without BrowserEngineKit the web view is an ordinary UIView; its layer takes
++// the frames the compositor writes (viz::SoftwareOutputDeviceIOS).
++#if !BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+ @interface CALayerFrameSinkProvider : BELayerHierarchyHostingView
+ #else
+ @interface CALayerFrameSinkProvider : UIView

@@ -1,0 +1,231 @@
+diff --git a/content/gpu/BUILD.gn b/content/gpu/BUILD.gn
+--- a/content/gpu/BUILD.gn
++++ b/content/gpu/BUILD.gn
+@@ -114,6 +114,11 @@
+     deps += [ "//components/metal_util" ]
+   }
+ 
++  if (is_ios) {
++    sources += [ "in_process_gpu_thread_ios.mm" ]
++    frameworks = [ "UIKit.framework" ]
++  }
++
+   if (use_ozone) {
+     deps += [ "//ui/ozone" ]
+   }
+diff --git a/content/gpu/in_process_gpu_thread.cc b/content/gpu/in_process_gpu_thread.cc
+--- a/content/gpu/in_process_gpu_thread.cc
++++ b/content/gpu/in_process_gpu_thread.cc
+@@ -121,6 +121,10 @@
+   child_thread->Init(base::TimeTicks::Now());
+ 
+   gpu_process_->set_main_thread(child_thread);
++
++#if BUILDFLAG(IS_IOS)
++  PauseInBackground();
++#endif
+ }
+ 
+ void InProcessGpuThread::CleanUp() {
+diff --git a/content/gpu/in_process_gpu_thread.h b/content/gpu/in_process_gpu_thread.h
+--- a/content/gpu/in_process_gpu_thread.h
++++ b/content/gpu/in_process_gpu_thread.h
+@@ -47,6 +47,12 @@
+ #endif
+ };
+ 
++#if BUILDFLAG(IS_IOS)
++// Parks the calling (GPU) thread with its work finished while the app is in
++// the background; iOS stops an app that submits OpenGL ES work there.
++void PauseInBackground();
++#endif
++
+ CONTENT_EXPORT base::Thread* CreateInProcessGpuThread(
+     const InProcessChildThreadParams& params,
+     const gpu::GpuPreferences& gpu_preferences);
+diff --git a/content/gpu/in_process_gpu_thread_ios.mm b/content/gpu/in_process_gpu_thread_ios.mm
+new file mode 100644
+--- /dev/null
++++ b/content/gpu/in_process_gpu_thread_ios.mm
+@@ -0,0 +1,104 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "content/gpu/in_process_gpu_thread.h"
++
++#import <UIKit/UIKit.h>
++
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/no_destructor.h"
++#include "base/task/single_thread_task_runner.h"
++#include "ui/gl/gl_bindings.h"
++#include "ui/gl/gl_context.h"
++#include "ui/gl/gl_implementation.h"
++
++namespace content {
++
++namespace {
++
++// How long the main thread lets the GPU thread finish and park as the app
++// moves to the background.
++constexpr auto kParkWait = std::chrono::seconds(2);
++
++struct GpuParkState {
++  std::mutex lock;
++  std::condition_variable changed;
++  bool background = false;
++  bool parked = false;
++};
++
++GpuParkState& ParkState() {
++  static base::NoDestructor<GpuParkState> state;
++  return *state;
++}
++
++// Runs on the GPU thread. The GPU work queued before the app left the
++// foreground has completed before the thread waits.
++void ParkGpuThread() {
++  if (gl::GLContext::GetCurrent() != nullptr) {
++    glFinish();
++  }
++  GpuParkState& state = ParkState();
++  std::unique_lock<std::mutex> hold(state.lock);
++  state.parked = true;
++  state.changed.notify_all();
++  state.changed.wait(hold, [&state] { return !state.background; });
++  state.parked = false;
++}
++
++}  // namespace
++
++void PauseInBackground() {
++  // OpenGL ES's driver kills an app that submits work in the background
++  // (gpus_ReturnNotPermittedKillClient); Metal refuses the work instead.
++  if (gl::GetGLImplementation() != gl::kGLImplementationEGLANGLE ||
++      gl::GetANGLEImplementation() != gl::ANGLEImplementation::kOpenGLES)
++  {
++    return;
++  }
++  scoped_refptr<base::SingleThreadTaskRunner> gpu_thread =
++      base::SingleThreadTaskRunner::GetCurrentDefault();
++  NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
++  // ios 7 can revoke OpenGL ES access before a late glFinish reaches the driver
++  void (^pause)(NSNotification*) = ^(NSNotification* note) {
++    GpuParkState& state = ParkState();
++    std::unique_lock<std::mutex> hold(state.lock);
++    if (!state.background) {
++      state.background = true;
++      if (!gpu_thread->PostTask(FROM_HERE, base::BindOnce(&ParkGpuThread))) {
++        state.background = false;
++        LOG(WARNING) << "Cannot park the GPU thread";
++        return;
++      }
++    }
++    if ([note.name isEqualToString:UIApplicationDidEnterBackgroundNotification] &&
++        !state.changed.wait_for(hold, kParkWait, [&state] {
++          return state.parked;
++        })) {
++      LOG(WARNING) << "The GPU thread has not parked yet";
++    }
++  };
++  void (^resume)(NSNotification*) = ^(NSNotification*) {
++    GpuParkState& state = ParkState();
++    std::lock_guard<std::mutex> hold(state.lock);
++    state.background = false;
++    state.changed.notify_all();
++  };
++  [center addObserverForName:UIApplicationWillResignActiveNotification
++                      object:nil queue:nil usingBlock:pause];
++  [center addObserverForName:UIApplicationDidEnterBackgroundNotification
++                      object:nil queue:nil usingBlock:pause];
++  [center addObserverForName:UIApplicationWillEnterForegroundNotification
++                      object:nil queue:nil usingBlock:resume];
++  // an interruption can end without a trip through the background
++  [center addObserverForName:UIApplicationDidBecomeActiveNotification
++                      object:nil queue:nil usingBlock:resume];
++}
++
++}  // namespace content
+diff --git a/gpu/command_buffer/service/shared_image/iosurface_image_backing.mm b/gpu/command_buffer/service/shared_image/iosurface_image_backing.mm
+--- a/gpu/command_buffer/service/shared_image/iosurface_image_backing.mm
++++ b/gpu/command_buffer/service/shared_image/iosurface_image_backing.mm
+@@ -38,6 +38,7 @@
+ #include "gpu/command_buffer/service/shared_image/skia_graphite_dawn_image_representation.h"
+ #include "gpu/command_buffer/service/skia_utils.h"
+ #include "gpu/config/gpu_finch_features.h"
++#include "skia/buildflags.h"
+ #include "third_party/angle/include/EGL/eglext_angle.h"
+ #include "third_party/skia/include/core/SkColorSpace.h"
+ #include "third_party/skia/include/gpu/ganesh/GrContextThreadSafeProxy.h"
+@@ -993,7 +994,9 @@
+       io_surface_size_(IOSurfaceGetWidth(io_surface_.get()),
+                        IOSurfaceGetHeight(io_surface_.get())),
+       io_surface_format_(IOSurfaceGetPixelFormat(io_surface_.get())),
++#if BUILDFLAG(SKIA_USE_DAWN)
+       dawn_texture_cache_(base::MakeRefCounted<DawnSharedTextureCache>()),
++#endif
+       gl_target_(gl_target),
+       framebuffer_attachment_angle_(framebuffer_attachment_angle),
+       weak_factory_(this) {
+diff --git a/ui/gfx/BUILD.gn b/ui/gfx/BUILD.gn
+--- a/ui/gfx/BUILD.gn
++++ b/ui/gfx/BUILD.gn
+@@ -619,6 +619,7 @@
+     ":gfx_switches",
+     ":native_ui_types_sources",
+     "//base",
++    "//build:blink_buildflags",
+     "//build:chromecast_buildflags",
+     "//build:chromeos_buildflags",
+     "//components/viz/common/resources:shared_image_format",
+diff --git a/ui/gfx/gpu_memory_buffer_handle.cc b/ui/gfx/gpu_memory_buffer_handle.cc
+--- a/ui/gfx/gpu_memory_buffer_handle.cc
++++ b/ui/gfx/gpu_memory_buffer_handle.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/logging.h"
+ #include "base/notimplemented.h"
++#include "build/blink_buildflags.h"
+ #include "build/build_config.h"
+ #include "ui/gfx/generic_shared_memory_id.h"
+ 
+@@ -122,9 +123,14 @@
+   CHECK(io_surface_);
+ #if BUILDFLAG(IS_IOS)
+   io_surface_mach_port_.reset(IOSurfaceCreateMachPort(io_surface_.get()));
++#if BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+   ExportIOSurfaceSharedMemoryRegion(
+       io_surface_.get(), io_surface_shared_memory_region_,
+       io_surface_plane_strides_, io_surface_plane_offsets_);
++#endif
++  // A one-process embedder exports the region only when the handle crosses
++  // Mojo, in native_handle_types_mojom_traits.cc; iOS 6 video frames do not
++  // always have the memory entry an immediate export asks for.
+ #endif  // BUILDFLAG(IS_IOS)
+ }
+ #endif  // BUILDFLAG(IS_APPLE)
+diff --git a/ui/gfx/mojom/native_handle_types_mojom_traits.cc b/ui/gfx/mojom/native_handle_types_mojom_traits.cc
+--- a/ui/gfx/mojom/native_handle_types_mojom_traits.cc
++++ b/ui/gfx/mojom/native_handle_types_mojom_traits.cc
+@@ -246,6 +246,15 @@
+   IOSurfaceHandle io_surface_handle;
+   gfx::ScopedRefCountedIOSurfaceMachPort io_surface_mach_port;
+ #if BUILDFLAG(IS_IOS)
++  // A handle built without a region exports it on the way out.
++  if (!gmb_handle.io_surface_shared_memory_region_.IsValid() &&
++      gmb_handle.io_surface()) {
++    gfx::ExportIOSurfaceSharedMemoryRegion(
++        gmb_handle.io_surface().get(),
++        gmb_handle.io_surface_shared_memory_region_,
++        gmb_handle.io_surface_plane_strides_,
++        gmb_handle.io_surface_plane_offsets_);
++  }
+   io_surface_handle.mach_send_right.reset(
+       gmb_handle.io_surface_mach_port_.release());
+   io_surface_handle.shared_memory_region =

@@ -1,0 +1,27 @@
+diff --git a/components/autofill/ios/common/BUILD.gn b/components/autofill/ios/common/BUILD.gn
+index 18015fb..05f0024 100644
+--- a/components/autofill/ios/common/BUILD.gn
++++ b/components/autofill/ios/common/BUILD.gn
+@@ -3,20 +3,16 @@
+ # found in the LICENSE file.
+ 
+ source_set("common") {
++  # the content shell reads only the feature flags; the WebKit field data and
++  # script helpers are not part of its build
+   sources = [
+     "constants.h",
+     "features.h",
+     "features.mm",
+-    "field_data_manager_factory_ios.h",
+-    "field_data_manager_factory_ios.mm",
+-    "javascript_feature_util.h",
+-    "javascript_feature_util.mm",
+   ]
+   deps = [
+     "//base",
+     "//components/autofill/core/common",
+-    "//ios/web/public/js_messaging",
+-    "//ios/web/public/js_messaging:content_world_header",
+   ]
+   configs += [ "//build/config/compiler:wexit_time_destructors" ]
+ }

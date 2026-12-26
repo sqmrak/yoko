@@ -1,0 +1,18 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/CoreTelephony.framework/CoreTelephony
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _CTRadioAccessTechnologyCDMA1x,
+               _CTRadioAccessTechnologyCDMAEVDORev0,
+               _CTRadioAccessTechnologyCDMAEVDORevA,
+               _CTRadioAccessTechnologyCDMAEVDORevB,
+               _CTRadioAccessTechnologyEdge,
+               _CTRadioAccessTechnologyGPRS,
+               _CTRadioAccessTechnologyHSDPA,
+               _CTRadioAccessTechnologyHSUPA,
+               _CTRadioAccessTechnologyLTE,
+               _CTRadioAccessTechnologyWCDMA,
+               _CTRadioAccessTechnologyeHRPD ]
+...

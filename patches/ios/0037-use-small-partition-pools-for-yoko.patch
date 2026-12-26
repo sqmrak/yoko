@@ -1,0 +1,101 @@
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.h b/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.h
+--- a/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.h
++++ b/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.h
+@@ -262,18 +262,13 @@
+ 
+ #if PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
+  private:
+-  static bool IsIOSTestProcess();
++  static size_t InitialIOSPoolSize();
++  static size_t ios_pool_size_;
+   static bool is_core_pool_size_reduced_;
+ 
+  public:
+   PA_ALWAYS_INLINE static size_t CorePoolSize() {
+-    if (IsIOSTestProcess()) {
+-      return kCorePoolSizeForIOSTestProcess;
+-    }
+-    if (is_core_pool_size_reduced_) {
+-      return kCorePoolSizeForIOSReducedPoolSize;
+-    }
+-    return kCorePoolSize;
++    return ios_pool_size_ ? ios_pool_size_ : InitialIOSPoolSize();
+   }
+ #else
+   // The pool sizes should be as large as maximum whenever possible.
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.cc b/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.cc
+--- a/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.cc
++++ b/base/allocator/partition_allocator/src/partition_alloc/partition_address_space.cc
+@@ -124,7 +124,9 @@
+ #endif
+ bool PartitionAddressSpace::is_core_pool_size_reduced_ = false;
+ 
+-bool PartitionAddressSpace::IsIOSTestProcess() {
++size_t PartitionAddressSpace::ios_pool_size_ = 0;
++
++size_t PartitionAddressSpace::InitialIOSPoolSize() {
+   // On iOS, only applications with the extended virtual addressing entitlement
+   // can use a large address space. Since Earl Grey test runner apps cannot get
+   // entitlements, they must use a much smaller pool size. Similarly,
+@@ -154,7 +156,11 @@
+                suffix, suffix_length) == 0;
+   };
+ 
+-  return has_suffix("Runner") || has_suffix("ios_web_view_inttests");
++  if (has_suffix("Runner") || has_suffix("ios_web_view_inttests")) {
++    return kCorePoolSizeForIOSTestProcess;
++  }
++  // the single-process browser exhausts the 256 MiB test pool on iOS 16
++  return has_suffix("/Yoko.app/Yoko") ? kGiB : kCorePoolSize;
+ }
+ #endif  // PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
+ 
+@@ -183,21 +189,18 @@
+   setup_.regular_pool_base_address_ = map_base_pages(glued_pool_sizes);
+ 
+ #if PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
+-  // On iOS we attempt to decrease the pool size, so we can collect metrics on
+-  // frequency and to "gracefully" handle such a situation, since we have
+-  // evidence it sometimes occurs.
+-  if (!setup_.regular_pool_base_address_) {
+-    // We shouldn't ever fail to map on test processes.
+-    PA_CHECK(!IsIOSTestProcess());
+-    // As long as this isn't a test process we should be reducing the size here.
+-    PA_CHECK(core_pool_size > kCorePoolSizeForIOSReducedPoolSize);
+-    is_core_pool_size_reduced_ = true;
+-    core_pool_size = CorePoolSize();
+-    PA_CHECK(core_pool_size == kCorePoolSizeForIOSReducedPoolSize);
++  // iOS without extended addressing may reject the aligned reservation
++  const size_t minimum = core_pool_size == kCorePoolSize
++                             ? kCorePoolSizeForIOSReducedPoolSize
++                             : kCorePoolSizeForIOSTestProcess;
++  const size_t initial = core_pool_size;
++  while (!setup_.regular_pool_base_address_ && core_pool_size > minimum) {
++    core_pool_size /= 2;
+     glued_pool_sizes = core_pool_size * 2;
+     setup_.regular_pool_base_address_ = map_base_pages(glued_pool_sizes);
+-    // Nothing to free since we failed originally.
+-  }
++  }
++  ios_pool_size_ = core_pool_size;
++  is_core_pool_size_reduced_ = core_pool_size < initial;
+ #endif
+ 
+ #if PA_BUILDFLAG(IS_ANDROID)
+@@ -413,12 +416,15 @@
+   metadata_region_start_ = kUninitializedPoolBaseAddress;
+ #if PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
+   metadata_region_size_ = 0;
+-  is_core_pool_size_reduced_ = false;
+ #endif  // PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
+   for (size_t i = 0; i < kMaxPoolHandle; ++i) {
+     offsets_to_metadata_[i] = SystemPageSize();
+   }
+ #endif  // PA_CONFIG(MOVE_METADATA_OUT_OF_GIGACAGE)
++#if PA_CONFIG(DYNAMICALLY_SELECT_POOL_SIZE)
++  ios_pool_size_ = 0;
++  is_core_pool_size_reduced_ = false;
++#endif
+ }
+ 
+ void PartitionAddressSpace::UninitConfigurablePoolForTesting() {

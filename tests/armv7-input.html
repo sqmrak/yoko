@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yoko touch and resume test</title>
+<style>
+    :root { color-scheme: light dark; font: 18px system-ui }
+    body { min-height: 300vh }
+    output { display: block; position: sticky; top: 8px; white-space: pre-line }
+</style>
+<output></output>
+<script>
+const opened = new Date().toISOString();
+const active = new Set();
+let cancelled = 0;
+let ended = 0;
+let invalid = 0;
+let patterns = 0;
+
+function show() {
+    document.querySelector("output").textContent =
+        "opened " + opened + "\nactive " + active.size + "   ended " + ended +
+        "   cancelled " + cancelled + "   invalid " + invalid + "\npatterns " + patterns;
+}
+
+function track(event) {
+    for (const touch of event.changedTouches) {
+        const id = touch.identifier;
+        if (event.type === "touchstart") {
+            if (active.has(id)) ++invalid;
+            active.add(id);
+        } else if (!active.delete(id)) {
+            ++invalid;
+        } else if (event.type === "touchcancel") {
+            ++cancelled;
+        } else {
+            ++ended;
+        }
+    }
+    show();
+}
+
+for (const type of ["touchstart", "touchcancel", "touchend"])
+    document.addEventListener(type, track, {passive: true});
+
+function batch() {
+    for (let i = 0; i < 64; ++i) {
+        const pattern = new RegExp("^item-" + patterns + "-([a-z]+)$");
+        for (let j = 0; j < 8; ++j) {
+            if (!pattern.test("item-" + patterns + "-test") || pattern.test("item-invalid"))
+                throw Error("wrong match at " + patterns);
+        }
+        ++patterns;
+    }
+    show();
+    if (patterns < 4096) requestAnimationFrame(batch);
+}
+batch();
+</script>

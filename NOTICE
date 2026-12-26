@@ -1,0 +1,22 @@
+yoko
+
+Copyright 2026 The Yoko Authors.
+
+This project is licensed under the GNU General Public License, version 3.
+See LICENSE.
+
+Chromium is licensed under a BSD-style license. Its license and copyright
+notices are distributed with the Chromium source this project fetches.
+
+The ad-blocking rule parser and host list in engine/yoko_ios/core/yk_filter.c
+and engine/yoko_ios/core/yk_blocklist.c are adapted from the yozora browser's
+ad blocker, also under the GNU General Public License, version 3.
+
+Material Symbols are licensed under the Apache License, version 2.0. The
+license is in art/glyphs/LICENSE-Apache-2.0.txt.
+
+The toolbar, menu and settings vectors include artwork from Chrome 159
+(drawable resources). Search provider marks come from Chrome packs
+58390, 58393, 58396 and 58414. The marks belong to their respective owners.
+
+The search engine marks in art/search are trademarks of their respective owners.

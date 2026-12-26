@@ -1,0 +1,231 @@
+diff --git a/components/viz/service/display/overlay_processor_interface.cc b/components/viz/service/display/overlay_processor_interface.cc
+--- a/components/viz/service/display/overlay_processor_interface.cc
++++ b/components/viz/service/display/overlay_processor_interface.cc
+@@ -113,7 +113,11 @@
+     return std::make_unique<OverlayProcessorStub>();
+ 
+ #if BUILDFLAG(IS_APPLE)
+-  DCHECK(capabilities.supports_surfaceless);
++  // CALayer overlays need a surfaceless output. ANGLE on iOS' OpenGL ES
++  // draws into the view's own layer instead, so it has no overlays.
++  if (!capabilities.supports_surfaceless) {
++    return std::make_unique<OverlayProcessorStub>();
++  }
+   return std::make_unique<OverlayProcessorMac>();
+ #elif BUILDFLAG(IS_WIN)
+   if (capabilities.dc_support_level == OutputSurface::DCSupportLevel::kNone) {
+diff --git a/gpu/ipc/service/image_transport_surface_ios.mm b/gpu/ipc/service/image_transport_surface_ios.mm
+--- a/gpu/ipc/service/image_transport_surface_ios.mm
++++ b/gpu/ipc/service/image_transport_surface_ios.mm
+@@ -4,13 +4,28 @@
+ 
+ #include "gpu/ipc/service/image_transport_surface.h"
+ 
++#include "base/logging.h"
+ #include "gpu/ipc/service/image_transport_surface_overlay_mac.h"
++#include "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
++#include "ui/gl/gl_implementation.h"
+ #include "ui/gl/gl_surface.h"
++#include "ui/gl/gl_surface_egl.h"
+ #include "ui/gl/gl_surface_stub.h"
+ #include "ui/gl/init/gl_factory.h"
+ 
+ namespace gpu {
+ 
++namespace {
++
++// ANGLE on the device's OpenGL ES draws into the CAEAGLLayer of the view, as
++// a window surface. It has no IOSurface to give the macOS overlay presenter.
++bool UsesDeviceOpenGLES() {
++  return gl::GetGLImplementation() == gl::kGLImplementationEGLANGLE &&
++         gl::GetANGLEImplementation() == gl::ANGLEImplementation::kOpenGLES;
++}
++
++}  // namespace
++
+ // static
+ scoped_refptr<gl::Presenter> ImageTransportSurface::CreatePresenter(
+     scoped_refptr<SharedContextState> context_state,
+@@ -18,6 +33,9 @@
+     const GpuFeatureInfo& gpu_feature_info,
+     SurfaceHandle surface_handle) {
+   DCHECK_NE(surface_handle, kNullSurfaceHandle);
++  if (UsesDeviceOpenGLES()) {
++    return nullptr;
++  }
+   if (gl::GetGLImplementation() == gl::kGLImplementationEGLGLES2 ||
+       gl::GetGLImplementation() == gl::kGLImplementationEGLANGLE) {
+     return base::MakeRefCounted<ImageTransportSurfaceOverlayMacEGL>(
+@@ -39,6 +57,22 @@
+     return base::WrapRefCounted<gl::GLSurface>(new gl::GLSurfaceStub);
+   }
+ 
++  if (UsesDeviceOpenGLES()) {
++    CALayer* layer = [CALayerFrameSinkProvider layerForHandle:surface_handle];
++    if (layer == nil) {
++      LOG(ERROR) << "No layer for the surface handle " << surface_handle;
++      return nullptr;
++    }
++    // The ANGLE surface retains the layer.
++    auto surface = base::MakeRefCounted<gl::NativeViewGLSurfaceEGL>(
++        display->GetAs<gl::GLDisplayEGL>(), (__bridge void*)layer,
++        /*vsync_provider=*/nullptr);
++    if (!surface->Initialize(format)) {
++      return nullptr;
++    }
++    return surface;
++  }
++
+   return nullptr;
+ }
+ 
+diff --git a/ui/accelerated_widget_mac/BUILD.gn b/ui/accelerated_widget_mac/BUILD.gn
+--- a/ui/accelerated_widget_mac/BUILD.gn
++++ b/ui/accelerated_widget_mac/BUILD.gn
+@@ -40,6 +40,9 @@
+ 
+     if (target_platform == "iphoneos" && ios_use_browser_engine_kit) {
+       frameworks += [ "BrowserEngineKit.framework" ]
++    } else {
++      # The web view's CAEAGLLayer in ca_layer_frame_sink_provider.mm.
++      frameworks += [ "OpenGLES.framework" ]
+     }
+ 
+     # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
+@@ -31,6 +31,9 @@
+ - (ui::CALayerFrameSink*)frameSink;
+ - (gfx::AcceleratedWidget)viewHandle;
+ + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle;
++// The layer of the view named by |viewHandle|, or nil. The display
++// compositor's thread asks for it to draw a GPU frame into.
+++ (CALayer*)layerForHandle:(uint64_t)viewHandle;
+ @end
+ 
+ #endif  // UI_ACCELERATED_WIDGET_MAC_CA_LAYER_FRAME_SINK_PROVIDER_H_
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+@@ -5,6 +5,12 @@
+ #import "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
+ 
+ #include <map>
++#include <mutex>
++
++#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++#import <OpenGLES/EAGL.h>
++#import <QuartzCore/QuartzCore.h>
++#endif
+ 
+ namespace {
+ 
+@@ -14,6 +20,12 @@
+   return map;
+ }
+ 
++// The map is filled on the main thread and read by the display compositor.
++std::mutex& ProviderMapLock() {
++  static std::mutex lock;
++  return lock;
++}
++
+ }  // namespace
+ 
+ @implementation CALayerFrameSinkProvider {
+@@ -28,21 +40,47 @@
+   return _view_handle;
+ }
+ 
++#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++// The compositor draws GPU frames into this view's layer with OpenGL ES.
+++ (Class)layerClass {
++  return [CAEAGLLayer class];
++}
++#endif
++
+ - (id)init {
+   self = [super init];
+   if (self) {
++#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
++    CAEAGLLayer* layer = static_cast<CAEAGLLayer*>(self.layer);
++    layer.opaque = YES;
++    layer.drawableProperties = @{
++      kEAGLDrawablePropertyRetainedBacking : @NO,
++      kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
++    };
++    // A layer's drawable is one point per pixel unless told the scale.
++    self.contentScaleFactor = UIScreen.mainScreen.scale;
++#endif
+     static uint64_t last_sequence_number = 0;
+     _view_handle = ++last_sequence_number;
++    std::lock_guard<std::mutex> hold(ProviderMapLock());
+     WidgetToSinkProviderMap().insert(std::make_pair(_view_handle, self));
+   }
+   return self;
+ }
+ 
+ - (void)dealloc {
++  std::lock_guard<std::mutex> hold(ProviderMapLock());
+   WidgetToSinkProviderMap().erase(_view_handle);
+ }
+ 
+++ (CALayer*)layerForHandle:(uint64_t)viewHandle {
++  std::lock_guard<std::mutex> hold(ProviderMapLock());
++  auto found = WidgetToSinkProviderMap().find(viewHandle);
++  return found == WidgetToSinkProviderMap().end() ? nil : found->second.layer;
++}
++
+ + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle {
++  std::lock_guard<std::mutex> hold(ProviderMapLock());
+   auto found = WidgetToSinkProviderMap().find(viewHandle);
+   if (found == WidgetToSinkProviderMap().end()) {
+     return nullptr;
+diff --git a/ui/gl/init/gl_factory_ios.mm b/ui/gl/init/gl_factory_ios.mm
+--- a/ui/gl/init/gl_factory_ios.mm
++++ b/ui/gl/init/gl_factory_ios.mm
+@@ -6,6 +6,9 @@
+ 
+ #import <UIKit/UIKit.h>
+ 
++#include <CoreFoundation/CoreFoundation.h>
++#include <dlfcn.h>
++
+ #include "base/trace_event/trace_event.h"
+ #include "ui/gl/gl_context_egl.h"
+ #include "ui/gl/gl_context_stub.h"
+@@ -14,8 +17,33 @@
+ 
+ namespace gl::init {
+ 
++namespace {
++
++// iOS 8 through 12 expose Metal but ANGLE calls supportsFamily: during startup
++bool SupportsAngleMetal() {
++  static const bool present = [] {
++    using CreateDevice = CFTypeRef (*)();
++    auto create = reinterpret_cast<CreateDevice>(
++        dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice"));
++    CFTypeRef device = create ? create() : nullptr;
++    const bool found = [(__bridge id)device
++        respondsToSelector:NSSelectorFromString(@"supportsFamily:")];
++    if (device != nullptr) {
++      CFRelease(device);
++    }
++    return found;
++  }();
++  return present;
++}
++
++}  // namespace
++
+ std::vector<GLImplementationParts> GetAllowedGLImplementations() {
+   std::vector<GLImplementationParts> impls;
++  if (!SupportsAngleMetal()) {
++    impls.emplace_back(gl::ANGLEImplementation::kOpenGLES);
++    return impls;
++  }
+   impls.emplace_back(gl::ANGLEImplementation::kMetal);
+   return impls;
+ }

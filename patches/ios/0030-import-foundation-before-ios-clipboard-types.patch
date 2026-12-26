@@ -1,0 +1,12 @@
+diff --git a/ui/base/clipboard/clipboard_ios.h b/ui/base/clipboard/clipboard_ios.h
+index 8fed491..c581824 100644
+--- a/ui/base/clipboard/clipboard_ios.h
++++ b/ui/base/clipboard/clipboard_ios.h
+@@ -7,6 +7,7 @@
+ 
+ #include <string_view>
+ 
++#include "base/apple/foundation_util.h"
+ #include "base/component_export.h"
+ #include "ui/base/clipboard/clipboard.h"
+ 

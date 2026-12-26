@@ -1,0 +1,15 @@
+diff --git a/build/config/compiler/pgo/BUILD.gn b/build/config/compiler/pgo/BUILD.gn
+--- a/build/config/compiler/pgo/BUILD.gn
++++ b/build/config/compiler/pgo/BUILD.gn
+@@ -166,6 +166,11 @@
+       "-Wno-backend-plugin",
+     ]
+ 
++    if (is_ios && current_cpu == "arm") {
++      # keep VFPv3 and NEON without requiring VFPv4 or hardware division
++      cflags += [ "-mcpu=cortex-a9", "-mfpu=neon" ]
++    }
++
+     # TODO(crbug.com/383537825): Try enabling on all platforms.
+     if (is_android || is_fuchsia) {
+       cflags += [

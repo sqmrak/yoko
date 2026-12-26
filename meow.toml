@@ -1,0 +1,358 @@
+# yoko build, run by tools/meow
+#
+#   meow build                 the armv7 and arm64 deb and ipa, then the host tests
+#   meow build yoko-armv7      one deb from the staged bundle
+#   meow build yoko-arm64-ipa  one ipa from the same kind of bundle
+#   meow test                  the host tests only
+#   meow plan yoko-armv7       what is stale, runs nothing
+#
+# Chromium itself is not a meow target. tools/engine/ fetches the released
+# source, sets up the host tools and SDKs, applies the patch series and the
+# engine overlay, and runs GN/Ninja for each slice. the packages take the
+# signed bundle those steps stage.
+
+default = ["yoko-armv7", "yoko-arm64", "yoko-armv7-ipa", "yoko-arm64-ipa", "ipa", "ipa-filza", "ipa-trollstore", "test"]
+
+[vars]
+ENGINE_WORK = "${YOKO_ENGINE_WORK:-${root}/build/engine}"
+ENGINE_SRC = "${YOKO_ENGINE_SRC:-${ENGINE_WORK}/chromium}"
+ENGINE_DL = "${YOKO_ENGINE_DL:-${ENGINE_WORK}/dl}"
+ARTIFACTS = "${YOKO_ENGINE_ARTIFACTS:-${ENGINE_WORK}/artifacts}"
+THEOS = "${YOKO_THEOS:-${MEOW_TC}/../../../..}"
+LDID = "${YOKO_LDID:-${MEOW_LDID}}"
+LIPO = "${YOKO_LIPO:-${MEOW_LIPO}}"
+BUNDLE = "${YOKO_BUNDLE_DIR:-${root}/build/bundle}"
+PACKAGES = "${YOKO_PACKAGES_DIR:-${root}/build/packages}"
+
+# springboard icons and the ui glyphs, generated from the committed masters.
+# the ios preset has 11 names and Icon-60.png is the legacy slot the contract
+# asks for too; Info.plist lists all 12. the pngs under build/pictures are
+# generated, not committed
+[icons.app]
+master = "art/icon.png"
+out = "build/pictures/icons"
+preset = "ios"
+sizes = { "Icon-60.png" = 60 }
+round = 0.18
+
+[icons.foxium]
+master = "art/foxium.png"
+out = "build/pictures/foxium"
+preset = "ios"
+sizes = { "Icon-60.png" = 60 }
+round = 0.18
+
+# legacy launch images for ios 5 to 9 plus the ipad sizes. the eight
+# UILaunchImages entries in Info.plist resolve to files in this set
+[launch.app]
+out = "build/pictures/launch"
+background = "#ffaa19"
+images = [
+  { name = "Default.png", width = 320, height = 480 },
+  { name = "Default@2x.png", width = 320, height = 480, scale = 2 },
+  { name = "Default-568h@2x.png", width = 320, height = 568, scale = 2 },
+  { name = "Default-667h@2x.png", width = 375, height = 667, scale = 2 },
+  { name = "Default-736h@3x.png", width = 414, height = 736, scale = 3 },
+  { name = "Default-Portrait.png", width = 768, height = 1024 },
+  { name = "Default-Portrait@2x.png", width = 768, height = 1024, scale = 2 },
+  { name = "Default-Landscape.png", width = 1024, height = 768 },
+  { name = "Default-Landscape@2x.png", width = 1024, height = 768, scale = 2 },
+  { name = "Default-Portrait@2x~ipad.png", width = 768, height = 1024, scale = 2 },
+  { name = "Default-Landscape@2x~ipad.png", width = 1024, height = 768, scale = 2 },
+  { name = "Default-Landscape-736h@3x.png", width = 736, height = 414, scale = 3 },
+  { name = "Default-Portrait-1112h@2x.png", width = 834, height = 1112, scale = 2 },
+  { name = "Default-Landscape-1112h@2x.png", width = 1112, height = 834, scale = 2 },
+  { name = "Default-Portrait-1366h@2x.png", width = 1024, height = 1366, scale = 2 },
+  { name = "Default-Landscape-1366h@2x.png", width = 1366, height = 1024, scale = 2 },
+]
+
+# YKIcon loads glyph-<stem>. 24 points, black, at 1x, 2x and 3x
+[glyphs.ui]
+src = ["art/glyphs/*.svg"]
+out = "build/pictures/glyphs"
+prefix = "glyph-"
+size = 24
+scales = [1, 2, 3]
+color = "#000000"
+
+# the engine, in the order fetch, setup, prepare, build
+
+[step.engine-fetch]
+run = [["python3", "-B", "tools/engine/fetch.py"]]
+inputs = ["tools/engine/fetch.py", "tools/engine/common.py"]
+outputs = ["${ENGINE_SRC}/.yoko-fetch-ok"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}" }
+
+[step.engine-setup]
+run = [["python3", "-B", "tools/engine/setup.py"]]
+needs = ["engine-fetch"]
+inputs = ["tools/engine/setup.py", "tools/engine/builtins.py", "tools/engine/common.py"]
+outputs = ["${ENGINE_WORK}/setup.json"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+# the patch manifest pins the order and sha256 of every patches/ios entry.
+# after adding a patch run tools/engine/prepare.py --write-manifest, review
+# the order, then build; the pristine copies live under build/engine/patch-state
+[step.engine-prepare]
+run = [["python3", "-B", "tools/engine/prepare.py"]]
+needs = ["engine-setup"]
+inputs = ["tools/engine/prepare.py", "tools/engine/common.py", "patches/ios/manifest.txt", "patches/ios/*", "engine/yoko_ios/**/*"]
+outputs = ["${ENGINE_SRC}/.yoko-prepared"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}" }
+
+# both slices share the package targets' Ninja directories
+[step.engines]
+run = [["python3", "-B", "tools/engine/build.py", "--engines"]]
+needs = ["engine-prepare"]
+keep = true
+stamp = "${ENGINE_WORK}/engines.stamp"
+inputs = ["args/ios-*.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_SRC}/.yoko-prepared"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+[step.engines-check]
+run = [["python3", "-B", "tools/engine/build.py", "--engines", "--check"]]
+needs = ["engine-prepare"]
+keep = true
+stamp = "${ENGINE_WORK}/engines-check.stamp"
+inputs = ["args/ios-*.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_SRC}/.yoko-prepared"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+# the PGO profile and order file are used only when YOKO_PGO=use and
+# YOKO_ORDER=use are set together with their file variables. the templates
+# default to chrome_pgo_phase = 0 and no order file
+[step.engine-armv7]
+run = [["python3", "-B", "tools/engine/build.py", "--slice", "armv7"]]
+needs = ["engine-prepare"]
+inputs = ["args/ios-armv7.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
+outputs = ["${ARTIFACTS}/armv7/Yoko", "${ARTIFACTS}/armv7/content_shell.pak", "${ARTIFACTS}/armv7/icudtl.dat"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+[step.engine-arm64]
+run = [["python3", "-B", "tools/engine/build.py", "--slice", "arm64"]]
+needs = ["engine-prepare"]
+inputs = ["args/ios-arm64.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
+outputs = ["${ARTIFACTS}/arm64/Yoko", "${ARTIFACTS}/arm64/content_shell.pak", "${ARTIFACTS}/arm64/icudtl.dat"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+# the rootless deb needs a writable container when launched by SpringBoard
+
+[step.stage-armv7]
+run = [["python3", "-B", "tools/engine/stage.py", "--slice", "armv7", "--engine", "${ARTIFACTS}/armv7", "--out", "${BUNDLE}/armv7/Yoko.app"]]
+needs = ["engine-armv7", "icons-app", "icons-foxium", "launch-app", "glyphs-ui"]
+inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "build/pictures/**/*", "${ARTIFACTS}/armv7/**/*"]
+outputs = ["${BUNDLE}/armv7/Yoko.app/Yoko", "${BUNDLE}/armv7/Yoko.app/Info.plist", "${BUNDLE}/armv7/Yoko.app/content_shell.pak", "${BUNDLE}/armv7/Yoko.app/icudtl.dat", "${BUNDLE}/armv7/Yoko.app/en.lproj/Localizable.strings"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+[step.stage-arm64]
+run = [["python3", "-B", "tools/engine/stage.py", "--slice", "arm64", "--engine", "${ARTIFACTS}/arm64", "--out", "${BUNDLE}/arm64/Yoko.app"]]
+needs = ["engine-arm64", "icons-app", "icons-foxium", "launch-app", "glyphs-ui"]
+inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "build/pictures/**/*", "${ARTIFACTS}/arm64/**/*"]
+outputs = ["${BUNDLE}/arm64/Yoko.app/Yoko", "${BUNDLE}/arm64/Yoko.app/Info.plist", "${BUNDLE}/arm64/Yoko.app/content_shell.pak", "${BUNDLE}/arm64/Yoko.app/icudtl.dat", "${BUNDLE}/arm64/Yoko.app/en.lproj/Localizable.strings"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+[step.stage-arm64-deb]
+run = [["python3", "-B", "tools/engine/stage.py", "--slice", "arm64", "--engine", "${ARTIFACTS}/arm64", "--entitlements", "app/entitlements-deb.plist", "--out", "${BUNDLE}/arm64-deb/Yoko.app"]]
+needs = ["engine-arm64", "icons-app", "icons-foxium", "launch-app", "glyphs-ui"]
+inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements-deb.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "build/pictures/**/*", "${ARTIFACTS}/arm64/**/*"]
+outputs = ["${BUNDLE}/arm64-deb/Yoko.app/Yoko", "${BUNDLE}/arm64-deb/Yoko.app/Info.plist", "${BUNDLE}/arm64-deb/Yoko.app/content_shell.pak", "${BUNDLE}/arm64-deb/Yoko.app/icudtl.dat", "${BUNDLE}/arm64-deb/Yoko.app/en.lproj/Localizable.strings"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+# the signed bundle must keep its deployment floor and signature
+
+[verify.verify-armv7]
+file = "${BUNDLE}/armv7/Yoko.app/Yoko"
+slices = ["armv7"]
+min_ios = "5.0"
+signed = true
+needs = ["stage-armv7"]
+
+[verify.verify-arm64]
+file = "${BUNDLE}/arm64/Yoko.app/Yoko"
+slices = ["arm64"]
+min_ios = "7.0"
+signed = true
+needs = ["stage-arm64"]
+
+[verify.verify-arm64-deb]
+file = "${BUNDLE}/arm64-deb/Yoko.app/Yoko"
+slices = ["arm64"]
+min_ios = "7.0"
+signed = true
+needs = ["stage-arm64-deb"]
+
+# packages. the versions come from the matching control file; both controls
+# must agree with app/Info.plist (test.version checks that)
+
+[deb.yoko-armv7]
+output = "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control.armv7:Version}-armv7.deb"
+control = "packaging/DEBIAN/control.armv7"
+scripts = { preinst = "packaging/DEBIAN/preinst", postinst = "packaging/DEBIAN/postinst", postrm = "packaging/DEBIAN/postrm" }
+needs = ["stage-armv7", "verify-armv7"]
+forbid_setuid = true
+require = ["var/jb/Applications/Yoko.app/Yoko", "var/jb/Applications/Yoko.app/content_shell.pak", "var/jb/Applications/Yoko.app/icudtl.dat", "var/jb/Applications/Yoko.app/Info.plist", "var/jb/Applications/Yoko.app/en.lproj/Localizable.strings", "var/jb/Applications/Yoko.app/en.lproj/InfoPlist.strings", "DEBIAN/control", "DEBIAN/preinst", "DEBIAN/postinst", "DEBIAN/postrm"]
+require_exec = ["var/jb/Applications/Yoko.app/Yoko", "DEBIAN/preinst", "DEBIAN/postinst", "DEBIAN/postrm"]
+sh_check = ["DEBIAN/preinst", "DEBIAN/postinst", "DEBIAN/postrm"]
+forbid = ["Applications", "usr", "Library"]
+contains = [
+  { file = "DEBIAN/control", text = "Package: com.sqmrak.yoko.armv7" },
+  { file = "DEBIAN/control", text = "Architecture: all" },
+  { file = "DEBIAN/control", text = "Depends: firmware (>= 5.0), firmware (<< 11.0)" },
+  { file = "DEBIAN/postinst", text = "/Applications/Yoko.app" },
+]
+[[deb.yoko-armv7.tree]]
+from = "${BUNDLE}/armv7/Yoko.app"
+to = "var/jb/Applications/Yoko.app"
+
+[deb.yoko-arm64]
+output = "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-arm64.deb"
+control = "packaging/DEBIAN/control"
+scripts = { preinst = "packaging/DEBIAN/preinst", postinst = "packaging/DEBIAN/postinst", postrm = "packaging/DEBIAN/postrm" }
+needs = ["stage-arm64-deb", "verify-arm64-deb"]
+forbid_setuid = true
+require = ["var/jb/Applications/Yoko.app/Yoko", "var/jb/Applications/Yoko.app/content_shell.pak", "var/jb/Applications/Yoko.app/icudtl.dat", "var/jb/Applications/Yoko.app/Info.plist", "var/jb/Applications/Yoko.app/en.lproj/Localizable.strings", "var/jb/Applications/Yoko.app/en.lproj/InfoPlist.strings", "DEBIAN/control", "DEBIAN/preinst", "DEBIAN/postinst", "DEBIAN/postrm"]
+require_exec = ["var/jb/Applications/Yoko.app/Yoko", "DEBIAN/preinst", "DEBIAN/postinst", "DEBIAN/postrm"]
+sh_check = ["DEBIAN/preinst", "DEBIAN/postinst", "DEBIAN/postrm"]
+forbid = ["Applications", "usr", "Library"]
+contains = [
+  { file = "DEBIAN/control", text = "Package: com.sqmrak.yoko" },
+  { file = "DEBIAN/control", text = "Architecture: all" },
+  { file = "DEBIAN/control", text = "Depends: firmware (>= 7.0)" },
+  { file = "DEBIAN/postinst", text = "/Applications/Yoko.app" },
+]
+[[deb.yoko-arm64.tree]]
+from = "${BUNDLE}/arm64-deb/Yoko.app"
+to = "var/jb/Applications/Yoko.app"
+
+# the ipa keeps the standard app entitlements
+[ipa.yoko-armv7-ipa]
+output = "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control.armv7:Version}-armv7.ipa"
+prefix = "Payload/Yoko.app"
+needs = ["stage-armv7", "verify-armv7"]
+[[ipa.yoko-armv7-ipa.tree]]
+from = "${BUNDLE}/armv7/Yoko.app"
+to = ""
+
+[ipa.yoko-arm64-ipa]
+output = "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-arm64.ipa"
+prefix = "Payload/Yoko.app"
+needs = ["stage-arm64", "verify-arm64"]
+[[ipa.yoko-arm64-ipa.tree]]
+from = "${BUNDLE}/arm64/Yoko.app"
+to = ""
+
+[step.ipa]
+run = [["python3", "-B", "tools/engine/installer.py", "universal", "${BUNDLE}", "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-universal.ipa", "${LIPO}", "${LDID}"]]
+needs = ["verify-arm64", "verify-armv7"]
+inputs = ["tools/engine/installer.py", "app/entitlements.plist", "${BUNDLE}/arm64/Yoko.app/**/*", "${BUNDLE}/armv7/Yoko.app/**/*"]
+outputs = ["${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-universal.ipa"]
+
+[step.ipa-filza]
+run = [["python3", "-B", "tools/engine/installer.py", "filza", "${BUNDLE}", "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-filza.ipa", "${LIPO}", "${LDID}"]]
+needs = ["verify-arm64", "verify-armv7"]
+inputs = ["tools/engine/installer.py", "app/entitlements.plist", "${BUNDLE}/arm64/Yoko.app/**/*", "${BUNDLE}/armv7/Yoko.app/**/*"]
+outputs = ["${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-filza.ipa"]
+
+[step.ipa-trollstore]
+run = [["python3", "-B", "tools/engine/installer.py", "trollstore", "${BUNDLE}", "${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-trollstore.ipa", "${LIPO}", "${LDID}"]]
+needs = ["verify-arm64"]
+inputs = ["tools/engine/installer.py", "app/entitlements.plist", "${BUNDLE}/arm64/Yoko.app/**/*"]
+outputs = ["${PACKAGES}/Yoko-v${field:packaging/DEBIAN/control:Version}-trollstore.ipa"]
+
+# host tests for the C core. no ios toolchain is used
+
+[test.url]
+src = ["engine/yoko_ios/core/yk_url.c", "tests/test_url.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-O1", "-g", "-Iengine/yoko_ios/core"]
+sanitize = "address,undefined"
+
+[test.store]
+src = ["engine/yoko_ios/core/yk_types.c", "engine/yoko_ios/core/yk_url.c", "engine/yoko_ios/core/yk_store.c", "tests/test_store.c"]
+# the store compiles at -O0 here: gcc 16 warns maybe-uninitialized in two
+# sqlite result paths at -O1, and this host test is not an optimisation check
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-O0", "-g", "-Iengine/yoko_ios/core"]
+libs = ["sqlite3", "pthread"]
+sanitize = "address,undefined"
+
+[test.blocklist]
+src = ["engine/yoko_ios/core/yk_blocklist.c", "tests/test_blocklist.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-O1", "-g", "-Iengine/yoko_ios/core"]
+sanitize = "address,undefined"
+
+[test.filter]
+src = ["engine/yoko_ios/core/yk_blocklist.c", "engine/yoko_ios/core/yk_filter.c", "tests/test_filter.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-O1", "-g", "-Iengine/yoko_ios/core"]
+sanitize = "address,undefined"
+
+# host checks that need no compiler: localization parity, patch manifest
+# hashes and order, the app version and the engine argument policy
+[test.localization]
+run = ["python3", "-B", "tools/checks/localization.py"]
+inputs = ["tools/checks/localization.py", "engine/yoko_ios/shell/*.mm", "app/l10n/*.lproj/Localizable.strings", "app/l10n/*.lproj/InfoPlist.strings"]
+
+[test.patch-manifest]
+run = ["python3", "-B", "tools/checks/patch_manifest.py"]
+inputs = ["tools/checks/patch_manifest.py", "tools/engine/common.py", "patches/ios/manifest.txt", "patches/ios/*"]
+
+[test.version]
+run = ["python3", "-B", "tools/checks/version.py"]
+inputs = ["tools/checks/version.py", "app/Info.plist", "packaging/DEBIAN/*"]
+
+[test.args]
+run = ["python3", "-B", "tools/checks/args.py"]
+inputs = ["tools/checks/args.py", "args/ios-armv7.gn", "args/ios-arm64.gn"]
+
+[test.ui-resources]
+run = ["python3", "-B", "tests/test_ui_resources.py"]
+inputs = ["tests/test_ui_resources.py", "meow.toml", "engine/yoko_ios/shell/yk_browser.mm", "tools/engine/stage.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements*.plist", "app/l10n/**/*", "art/search/*.png", "art/branding/*.png"]
+
+[test.incremental]
+run = ["python3", "-B", "tests/test_incremental.py"]
+inputs = ["tests/test_incremental.py", "tools/engine/builtins.py", "tools/engine/build.py", "tools/engine/prepare.py", "tools/engine/common.py"]
+
+[test.toolbar]
+src = ["tests/test_toolbar.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/shell"]
+
+[test.tab-motion]
+src = ["tests/test_tab_motion.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/shell"]
+
+[test.memory-budget]
+src = ["tests/test_memory_budget.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/shell"]
+
+[test.icon-environment]
+src = ["engine/yoko_ios/core/yk_icon_environment.c", "tests/test_icon_environment.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/core"]
+
+[test.unfair]
+run = ["python3", "-B", "tests/test_unfair.py"]
+inputs = ["tests/test_unfair.py", "engine/yoko_ios/compat/libsystem.c"]
+
+[step.compile-jit-start]
+run = [["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Iengine/yoko_ios/core", "tests/test_jit_start.cc", "-o", "build/host/test-jit-start"]]
+inputs = ["engine/yoko_ios/core/yk_jit_start.h", "tests/test_jit_start.cc"]
+outputs = ["build/host/test-jit-start"]
+
+[test.jit-start]
+needs = ["compile-jit-start"]
+run = ["build/host/test-jit-start"]
+inputs = ["build/host/test-jit-start"]
+
+[step.compile-performance]
+run = [["c++", "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-Iengine/yoko_ios/core", "tests/test_performance.cc", "-o", "build/host/test-performance"]]
+inputs = ["engine/yoko_ios/core/yk_performance.h", "tests/test_performance.cc"]
+outputs = ["build/host/test-performance"]
+
+[test.performance]
+needs = ["compile-performance"]
+run = ["build/host/test-performance"]
+inputs = ["build/host/test-performance"]
+
+[test.release]
+src = ["engine/yoko_ios/core/yk_release.c", "tests/test_release.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/core"]
+
+[test.callback]
+src = ["tests/test_callback.c"]
+cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/core"]

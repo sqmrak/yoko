@@ -1,0 +1,507 @@
+diff --git a/v8/src/base/platform/platform-darwin.cc b/v8/src/base/platform/platform-darwin.cc
+--- a/v8/src/base/platform/platform-darwin.cc
++++ b/v8/src/base/platform/platform-darwin.cc
+@@ -87,7 +87,8 @@
+     const mach_header* header = _dyld_get_image_header(i);
+     if (header == nullptr) continue;
+     unsigned long size;
+-#if V8_HOST_ARCH_I32
++#if V8_HOST_ARCH_32_BIT
++    // 32-bit images, x86 and ARM alike, use the smaller Mach-O header.
+     uint8_t* code_ptr = getsectiondata(header, SEG_TEXT, SECT_TEXT, &size);
+ #else
+     const mach_header_64* header64 =
+@@ -236,5 +237,11 @@
+ #pragma clang diagnostic pop
+ #endif
+ 
++#ifdef __arm__
++// Apple's 32-bit ARM ABI passes floating point in core registers; the
++// platform's float helper must not assume Linux's hard-float convention.
++bool OS::ArmUsingHardFloat() { return false; }
++#endif
++
+ }  // namespace base
+ }  // namespace v8
+diff --git a/v8/src/base/platform/platform-posix.cc b/v8/src/base/platform/platform-posix.cc
+--- a/v8/src/base/platform/platform-posix.cc
++++ b/v8/src/base/platform/platform-posix.cc
+@@ -148,7 +148,9 @@
+     flags |= MAP_LAZY;
+ #endif  // V8_OS_QNX
+   }
+-#if V8_OS_DARWIN
++// 32-bit iOS grants a single MAP_JIT region per process and a jailbroken
++// kernel allows write-then-execute mappings without it.
++#if V8_OS_DARWIN && !(V8_OS_IOS && V8_HOST_ARCH_32_BIT)
+   // MAP_JIT is required to obtain writable and executable pages when the
+   // hardened runtime/memory protection is enabled, which is optional (via code
+   // signing) on Intel-based Macs but mandatory on Apple silicon ones. See also
+diff --git a/v8/src/codegen/arm/constants-arm.h b/v8/src/codegen/arm/constants-arm.h
+--- a/v8/src/codegen/arm/constants-arm.h
++++ b/v8/src/codegen/arm/constants-arm.h
+@@ -14,8 +14,9 @@
+ #include "src/utils/boxed-float.h"
+ #include "src/utils/utils.h"
+ 
+-// ARM EABI is required.
+-#if defined(__arm__) && !defined(__ARM_EABI__)
++// ARM EABI is the default calling convention. Apple's 32-bit ARM ABI differs
++// when a 64-bit argument follows an odd number of 32-bit ones.
++#if defined(__arm__) && !defined(__ARM_EABI__) && !defined(__APPLE__)
+ #error ARM EABI support is required.
+ #endif
+ 
+diff --git a/v8/src/codegen/arm/cpu-arm.cc b/v8/src/codegen/arm/cpu-arm.cc
+--- a/v8/src/codegen/arm/cpu-arm.cc
++++ b/v8/src/codegen/arm/cpu-arm.cc
+@@ -21,6 +21,10 @@
+ 
+ #include "src/codegen/cpu-features.h"
+ 
++#if V8_OS_DARWIN
++#include <libkern/OSCacheControl.h>
++#endif
++
+ namespace v8 {
+ namespace internal {
+ 
+@@ -34,6 +38,8 @@
+   struct arm_sync_icache_args args = {
+       .addr = reinterpret_cast<uintptr_t>(start), .len = size};
+   sysarch(ARM_SYNC_ICACHE, reinterpret_cast<void*>(&args));
++#elif V8_OS_DARWIN
++  sys_icache_invalidate(start, size);
+ #else
+   register uint32_t beg asm("r0") = reinterpret_cast<uint32_t>(start);
+   register uint32_t end asm("r1") = beg + size;
+diff --git a/v8/src/codegen/arm/register-arm.h b/v8/src/codegen/arm/register-arm.h
+--- a/v8/src/codegen/arm/register-arm.h
++++ b/v8/src/codegen/arm/register-arm.h
+@@ -54,7 +54,12 @@
+   V(cr0)  V(cr1)  V(cr2)  V(cr3)  V(cr4)  V(cr5)  V(cr6)  V(cr7)  \
+   V(cr8)  V(cr9)  V(cr10) V(cr11) V(cr12) V(cr15)
+ 
++#if V8_OS_DARWIN
++// r9 is a scratch register in Apple's ARM ABI; a C function need not save it.
++#define C_CALL_CALLEE_SAVE_REGISTERS r4, r5, r6, r7, r8, r10
++#else
+ #define C_CALL_CALLEE_SAVE_REGISTERS r4, r5, r6, r7, r8, r9, r10
++#endif
+ 
+ #define C_CALL_CALLEE_SAVE_FP_REGISTERS d8, d9, d10, d11, d12, d13, d14, d15
+ 
+diff --git a/v8/src/libsampler/sampler.cc b/v8/src/libsampler/sampler.cc
+--- a/v8/src/libsampler/sampler.cc
++++ b/v8/src/libsampler/sampler.cc
+@@ -493,6 +493,11 @@
+   state->pc = reinterpret_cast<void*>(mcontext->__ss.__rip);
+   state->sp = reinterpret_cast<void*>(mcontext->__ss.__rsp);
+   state->fp = reinterpret_cast<void*>(mcontext->__ss.__rbp);
++#elif V8_TARGET_ARCH_ARM
++  state->pc = reinterpret_cast<void*>(mcontext->__ss.__pc);
++  state->sp = reinterpret_cast<void*>(mcontext->__ss.__sp);
++  state->fp = reinterpret_cast<void*>(mcontext->__ss.__r[7]);
++  state->lr = reinterpret_cast<void*>(mcontext->__ss.__lr);
+ #else
+ #error Unexpected iOS target architecture.
+ #endif  // V8_TARGET_ARCH_ARM64
+diff --git a/v8/src/maglev/arm/maglev-assembler-arm-inl.h b/v8/src/maglev/arm/maglev-assembler-arm-inl.h
+--- a/v8/src/maglev/arm/maglev-assembler-arm-inl.h
++++ b/v8/src/maglev/arm/maglev-assembler-arm-inl.h
+@@ -616,6 +616,11 @@
+ inline void MaglevAssembler::Move(Register dst, uint32_t i) {
+   mov(dst, Operand(static_cast<int32_t>(i)));
+ }
++#if V8_OS_DARWIN
++inline void MaglevAssembler::Move(Register dst, intptr_t p) {
++  mov(dst, Operand(static_cast<int32_t>(p)));
++}
++#endif
+ inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
+   vmov(dst, base::Double(n));
+ }
+diff --git a/v8/src/maglev/maglev-assembler.h b/v8/src/maglev/maglev-assembler.h
+--- a/v8/src/maglev/maglev-assembler.h
++++ b/v8/src/maglev/maglev-assembler.h
+@@ -477,7 +477,7 @@
+   inline void Move(Register dst, Tagged<TaggedIndex> i);
+   inline void Move(Register dst, int32_t i);
+   inline void Move(Register dst, uint32_t i);
+-#ifdef V8_TARGET_ARCH_64_BIT
++#if defined(V8_TARGET_ARCH_64_BIT) || (V8_OS_DARWIN && V8_TARGET_ARCH_ARM)
+   inline void Move(Register dst, intptr_t p);
+ #endif
+   inline void Move(Register dst, IndirectPointerTag i);
+diff --git a/v8/src/wasm/baseline/arm/liftoff-assembler-arm-inl.h b/v8/src/wasm/baseline/arm/liftoff-assembler-arm-inl.h
+--- a/v8/src/wasm/baseline/arm/liftoff-assembler-arm-inl.h
++++ b/v8/src/wasm/baseline/arm/liftoff-assembler-arm-inl.h
+@@ -989,7 +989,7 @@
+ }
+ 
+ void LiftoffAssembler::Load(LiftoffRegister dst, Register src_addr,
+-                            Register offset_reg, uint32_t offset_imm,
++                            Register offset_reg, uintptr_t offset_imm,
+                             LoadType type, uint32_t* trapping_load_pc,
+                             bool /* is_load_mem */, bool /* i64_offset */,
+                             bool needs_shift) {
+@@ -1001,7 +1001,7 @@
+ }
+ 
+ void LiftoffAssembler::Store(Register dst_addr, Register offset_reg,
+-                             uint32_t offset_imm, LiftoffRegister src,
++                             uintptr_t offset_imm, LiftoffRegister src,
+                              StoreType type, LiftoffRegList pinned,
+                              uint32_t* trapping_store_pc,
+                              bool /* is_store_mem */, bool /* i64_offset */) {
+@@ -1078,7 +1078,7 @@
+ 
+ inline void AtomicOp32(
+     LiftoffAssembler* lasm, Register dst_addr, Register offset_reg,
+-    uint32_t offset_imm, LiftoffRegister value, LiftoffRegister result,
++    uintptr_t offset_imm, LiftoffRegister value, LiftoffRegister result,
+     LiftoffRegList pinned,
+     void (Assembler::*load)(Register, Register, Condition),
+     void (Assembler::*store)(Register, Register, Register, Condition),
+@@ -1140,7 +1140,7 @@
+ }
+ 
+ inline void AtomicBinop32(LiftoffAssembler* lasm, Register dst_addr,
+-                          Register offset_reg, uint32_t offset_imm,
++                          Register offset_reg, uintptr_t offset_imm,
+                           LiftoffRegister value, LiftoffRegister result,
+                           StoreType type,
+                           void (*op)(LiftoffAssembler*, Register, Register,
+@@ -1188,7 +1188,7 @@
+ 
+ inline void AtomicOp64(
+     LiftoffAssembler* lasm, Register dst_addr, Register offset_reg,
+-    uint32_t offset_imm, LiftoffRegister value,
++    uintptr_t offset_imm, LiftoffRegister value,
+     std::optional<LiftoffRegister> result,
+     void (*op)(LiftoffAssembler*, LiftoffRegister, LiftoffRegister,
+                LiftoffRegister),
+@@ -1279,7 +1279,7 @@
+ }  // namespace liftoff
+ 
+ void LiftoffAssembler::AtomicLoad(LiftoffRegister dst, Register src_addr,
+-                                  Register offset_reg, uint32_t offset_imm,
++                                  Register offset_reg, uintptr_t offset_imm,
+                                   LoadType type, uint32_t* trapping_load_pc,
+                                   AtomicMemoryOrder /* memory_order */,
+                                   LiftoffRegList /* pinned */,
+@@ -1313,7 +1313,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicStore(Register dst_addr, Register offset_reg,
+-                                   uint32_t offset_imm, LiftoffRegister src,
++                                   uintptr_t offset_imm, LiftoffRegister src,
+                                    StoreType type, uint32_t* trapping_store_pc,
+                                    AtomicMemoryOrder memory_order,
+                                    LiftoffRegList pinned, bool /* i64_offset */,
+@@ -1351,7 +1351,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicAdd(Register dst_addr, Register offset_reg,
+-                                 uint32_t offset_imm, LiftoffRegister value,
++                                 uintptr_t offset_imm, LiftoffRegister value,
+                                  LiftoffRegister result, StoreType type,
+                                  uint32_t* trapping_load_pc,
+                                  bool /* i64_offset */,
+@@ -1366,7 +1366,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicSub(Register dst_addr, Register offset_reg,
+-                                 uint32_t offset_imm, LiftoffRegister value,
++                                 uintptr_t offset_imm, LiftoffRegister value,
+                                  LiftoffRegister result, StoreType type,
+                                  uint32_t* trapping_load_pc,
+                                  bool /* i64_offset */,
+@@ -1381,7 +1381,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicAnd(Register dst_addr, Register offset_reg,
+-                                 uint32_t offset_imm, LiftoffRegister value,
++                                 uintptr_t offset_imm, LiftoffRegister value,
+                                  LiftoffRegister result, StoreType type,
+                                  uint32_t* trapping_load_pc,
+                                  bool /* i64_offset */,
+@@ -1396,7 +1396,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicOr(Register dst_addr, Register offset_reg,
+-                                uint32_t offset_imm, LiftoffRegister value,
++                                uintptr_t offset_imm, LiftoffRegister value,
+                                 LiftoffRegister result, StoreType type,
+                                 uint32_t* trapping_load_pc,
+                                 bool /* i64_offset */,
+@@ -1411,7 +1411,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicXor(Register dst_addr, Register offset_reg,
+-                                 uint32_t offset_imm, LiftoffRegister value,
++                                 uintptr_t offset_imm, LiftoffRegister value,
+                                  LiftoffRegister result, StoreType type,
+                                  uint32_t* trapping_load_pc,
+                                  bool /* i64_offset */,
+@@ -1426,7 +1426,7 @@
+ }
+ 
+ void LiftoffAssembler::AtomicExchange(Register dst_addr, Register offset_reg,
+-                                      uint32_t offset_imm,
++                                      uintptr_t offset_imm,
+                                       LiftoffRegister value,
+                                       LiftoffRegister result, StoreType type,
+                                       uint32_t* trapping_load_pc,
+@@ -1483,7 +1483,7 @@
+ 
+ inline void AtomicI64CompareExchange(LiftoffAssembler* lasm,
+                                      Register dst_addr_reg, Register offset_reg,
+-                                     uint32_t offset_imm,
++                                     uintptr_t offset_imm,
+                                      LiftoffRegister expected,
+                                      LiftoffRegister new_value,
+                                      LiftoffRegister result) {
+@@ -1545,7 +1545,7 @@
+ }  // namespace liftoff
+ 
+ void LiftoffAssembler::AtomicCompareExchange(
+-    Register dst_addr, Register offset_reg, uint32_t offset_imm,
++    Register dst_addr, Register offset_reg, uintptr_t offset_imm,
+     LiftoffRegister expected, LiftoffRegister new_value, LiftoffRegister result,
+     StoreType type, uint32_t* trapping_load_pc, bool /* i64_offset */,
+     Endianness /* endianness */) {
+diff --git a/v8/src/wasm/wasm-code-manager.cc b/v8/src/wasm/wasm-code-manager.cc
+--- a/v8/src/wasm/wasm-code-manager.cc
++++ b/v8/src/wasm/wasm-code-manager.cc
+@@ -2180,7 +2180,12 @@
+   // On iOS, the CodeRange must be initialized and provide a valid page
+   // allocator. Falling through to GetPlatformPageAllocator() would fail
+   // because MAP_JIT can only be called once per process.
++#if V8_TARGET_ARCH_32_BIT
++  // 32-bit iOS has no code range and no one-shot MAP_JIT requirement.
++  return GetPlatformPageAllocator();
++#else
+   UNREACHABLE();
++#endif
+ #else
+   return GetPlatformPageAllocator();
+ #endif  // V8_OS_IOS
+@@ -2328,7 +2333,7 @@
+   // required for recommit.
+   // iOS cannot adjust page permissions for MAP_JIT'd pages, they are set as RWX
+   // at the start.
+-#if !defined(V8_OS_WIN) && !defined(V8_OS_IOS)
++#if !defined(V8_OS_WIN) && (!defined(V8_OS_IOS) || V8_TARGET_ARCH_32_BIT)
+   bool success = false;
+   if (MemoryProtectionKeysEnabled()) {
+ #if V8_HAS_PKU_JIT_WRITE_PROTECT
+@@ -2355,7 +2360,7 @@
+   }
+   page_allocator->DiscardSystemPages(reinterpret_cast<void*>(mem.address()),
+                                      mem.size());
+-#endif  // !defined(V8_OS_WIN) && !defined(V8_OS_IOS)
++#endif  // !defined(V8_OS_WIN) && (!defined(V8_OS_IOS) || V8_TARGET_ARCH_32_BIT)
+ 
+   ThreadIsolation::RegisterJitPage(mem.address(), mem.size());
+ 
+diff --git a/v8/src/wasm/wasm-js.cc b/v8/src/wasm/wasm-js.cc
+--- a/v8/src/wasm/wasm-js.cc
++++ b/v8/src/wasm/wasm-js.cc
+@@ -3432,6 +3432,12 @@
+   bool expose_wasm = !i::v8_flags.jitless ||
+                      i::v8_flags.correctness_fuzzer_suppressions ||
+                      i::v8_flags.wasm_jitless;
++#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
++  // A shared MAP_JIT region cannot back wasm's own code reservations.
++  if (i::v8_flags.jit_region_mb) {
++    expose_wasm = false;
++  }
++#endif
+   if (expose_wasm) {
+     DirectHandle<String> WebAssembly_string = v8_str(isolate, "WebAssembly");
+     JSObject::AddProperty(isolate, global, WebAssembly_string, webassembly,
+diff --git a/v8/src/flags/flag-definitions.h b/v8/src/flags/flag-definitions.h
+--- a/v8/src/flags/flag-definitions.h
++++ b/v8/src/flags/flag-definitions.h
+@@ -990,6 +990,12 @@
+ DEFINE_BOOL(jitless, V8_LITE_MODE_BOOL,
+             "Disable runtime allocation of executable memory.")
+ #endif  // V8_JITLESS
++
++// 32-bit iOS kernels that allow write and execute only inside the one region
++// a process maps with MAP_JIT. The embedder probes the kernel and passes this.
++DEFINE_SIZE_T(jit_region_mb, 0,
++              "put 32-bit iOS generated code in one MAP_JIT region of this "
++              "size in MB; 0 leaves it unset")
+ 
+ // Jitless V8 has a few implications:
+ // Field type tracking is only used by TurboFan.
+diff --git a/v8/src/heap/code-range.cc b/v8/src/heap/code-range.cc
+--- a/v8/src/heap/code-range.cc
++++ b/v8/src/heap/code-range.cc
+@@ -17,6 +17,14 @@
+ #include "src/flags/flags.h"
+ #include "src/heap/heap-inl.h"
+ #include "src/utils/allocation.h"
++
++#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
++#include <mach/vm_statistics.h>
++#include <sys/mman.h>
++
++#include "src/base/bounded-page-allocator.h"
++#include "src/base/page-allocator.h"
++#endif
+ #if defined(V8_OS_WIN64)
+ #include "src/diagnostics/unwinding-info-win64.h"
+ #endif  // V8_OS_WIN64
+@@ -137,6 +145,58 @@
+   base::MutexGuard guard(&mutex_);
+   recently_freed_[code_range_size].push_back(code_range_start);
+ }
++
++#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
++namespace {
++
++#ifndef MAP_JIT
++#define MAP_JIT 0x800
++#endif
++
++// The region keeps its mapping and permissions; only pages are discarded.
++class JitRegionAllocator final : public base::PageAllocator {
++ public:
++  bool SetPermissions(void* address, size_t size,
++                      Permission access) override {
++    if (access == kNoAccess || access == kNoAccessWillJitLater) {
++      return DiscardSystemPages(address, size);
++    }
++    return true;
++  }
++
++  bool DecommitPages(void* address, size_t size) override {
++    return DiscardSystemPages(address, size);
++  }
++};
++
++base::BoundedPageAllocator* g_legacy_jit_region = nullptr;
++
++}  // namespace
++
++// static
++bool LegacyIosJitRegion::Reserve(size_t size) {
++  CHECK_NULL(g_legacy_jit_region);
++  const size_t alignment = NormalPage::kPageSize;
++  size = RoundUp(size, alignment);
++  void* mapped =
++      mmap(nullptr, size + alignment, PROT_READ | PROT_WRITE | PROT_EXEC,
++           MAP_PRIVATE | MAP_ANON | MAP_JIT, VM_MAKE_TAG(255), 0);
++  if (mapped == MAP_FAILED) {
++    return false;
++  }
++  const Address begin = RoundUp(reinterpret_cast<Address>(mapped), alignment);
++  g_legacy_jit_region = new base::BoundedPageAllocator(
++      new JitRegionAllocator(), begin, size, alignment,
++      base::PageInitializationMode::kRecommitOnly,
++      base::PageFreeingMode::kDiscard);
++  return true;
++}
++
++// static
++v8::PageAllocator* LegacyIosJitRegion::page_allocator() {
++  return g_legacy_jit_region;
++}
++#endif  // V8_OS_IOS && V8_HOST_ARCH_32_BIT
+ 
+ CodeRange::~CodeRange() { Free(); }
+ 
+diff --git a/v8/src/heap/code-range.h b/v8/src/heap/code-range.h
+--- a/v8/src/heap/code-range.h
++++ b/v8/src/heap/code-range.h
+@@ -182,6 +182,17 @@
+ #endif
+ };
+ 
++#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
++// One MAP_JIT mapping shared by every isolate's generated code. Its pages
++// stay writable and executable; freeing discards them, because changing their
++// protection or remapping them would remove them from the region.
++class V8_EXPORT_PRIVATE LegacyIosJitRegion final : public AllStatic {
++ public:
++  static bool Reserve(size_t size);
++  static v8::PageAllocator* page_allocator();
++};
++#endif
++
+ }  // namespace internal
+ }  // namespace v8
+ 
+diff --git a/v8/src/heap/heap.cc b/v8/src/heap/heap.cc
+--- a/v8/src/heap/heap.cc
++++ b/v8/src/heap/heap.cc
+@@ -5797,6 +5797,11 @@
+     code_page_allocator = code_range_->page_allocator();
+   } else {
+     code_page_allocator = isolate_->page_allocator();
++#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
++    if (v8::PageAllocator* region = LegacyIosJitRegion::page_allocator()) {
++      code_page_allocator = region;
++    }
++#endif
+   }
+ 
+   v8::PageAllocator* trusted_page_allocator;
+diff --git a/v8/src/init/v8.cc b/v8/src/init/v8.cc
+--- a/v8/src/init/v8.cc
++++ b/v8/src/init/v8.cc
+@@ -22,6 +22,7 @@
+ #include "src/execution/isolate.h"
+ #include "src/execution/simulator.h"
+ #include "src/flags/flags.h"
++#include "src/heap/code-range.h"
+ #include "src/init/bootstrapper.h"
+ #include "src/libsampler/sampler.h"
+ #include "src/objects/elements.h"
+@@ -179,6 +180,13 @@
+   // it can apply to flag contradictions.
+   base::g_abort_mode = ChooseAbortMode();
+ 
++#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
++  if (v8_flags.jit_region_mb && !v8_flags.jitless &&
++      !LegacyIosJitRegion::Reserve(v8_flags.jit_region_mb * MB)) {
++    v8_flags.jitless = true;
++  }
++#endif
++
+   FlagList::EnforceFlagImplications();
+ 
+   // Initialize the default FlagList::Hash.
+diff --git a/v8/src/heap/base/asm/arm/push_registers_asm.cc b/v8/src/heap/base/asm/arm/push_registers_asm.cc
+--- a/v8/src/heap/base/asm/arm/push_registers_asm.cc
++++ b/v8/src/heap/base/asm/arm/push_registers_asm.cc
+@@ -17,10 +17,25 @@
+ // Calling convention source:
+ // https://en.wikipedia.org/wiki/Calling_convention#ARM_(A32)
+ // http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.faqs/ka4127.html
+-asm(".globl PushAllRegistersAndIterateStack             \n"
++asm(
++#if defined(__APPLE__)
++    ".syntax unified                                    \n"
++#if defined(__thumb__)
++    ".thumb                                             \n"
++#endif
++    ".globl _PushAllRegistersAndIterateStack            \n"
++    ".private_extern _PushAllRegistersAndIterateStack   \n"
++    ".p2align 2                                         \n"
++#if defined(__thumb__)
++    ".thumb_func _PushAllRegistersAndIterateStack       \n"
++#endif
++    "_PushAllRegistersAndIterateStack:                  \n"
++#else
++    ".globl PushAllRegistersAndIterateStack             \n"
+     ".type PushAllRegistersAndIterateStack, %function   \n"
+     ".hidden PushAllRegistersAndIterateStack            \n"
+     "PushAllRegistersAndIterateStack:                   \n"
++#endif
+     // Push all callee-saved registers and save return address.
+     // Only {r4-r11} are callee-saved registers. Push r3 in addition to align
+     // the stack back to 8 bytes.

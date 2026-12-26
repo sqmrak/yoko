@@ -1,0 +1,48 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios.mm b/content/browser/renderer_host/render_widget_host_view_ios.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios.mm
+@@ -894,7 +894,9 @@
+       if (host()->delegate()) {
+         host()->delegate()->SetTopControlsGestureScrollInProgress(true);
+       }
+-      [[scrollView delegate] scrollViewWillBeginDragging:scrollView];
++      if ([[scrollView delegate] respondsToSelector:@selector(scrollViewWillBeginDragging:)]) {
++        [[scrollView delegate] scrollViewWillBeginDragging:scrollView];
++      }
+       break;
+     case blink::WebInputEvent::Type::kGestureScrollUpdate:
+       // TODO(crbug.com/40274032): Since ScrollResultData has been removed from
+@@ -913,11 +915,16 @@
+       }
+       is_scrolling_ = false;
+       CGPoint targetOffset = [scrollView contentOffset];
+-      [[scrollView delegate] scrollViewWillEndDragging:scrollView
+-                                          withVelocity:CGPoint()
+-                                   targetContentOffset:&targetOffset];
+-      [[scrollView delegate] scrollViewDidEndDragging:scrollView
+-                                       willDecelerate:NO];
++      id<UIScrollViewDelegate> delegate = [scrollView delegate];
++      if ([delegate respondsToSelector:@selector(scrollViewWillEndDragging:withVelocity:targetContentOffset:)]) {
++        [delegate scrollViewWillEndDragging:scrollView
++                                 withVelocity:CGPoint()
++                          targetContentOffset:&targetOffset];
++      }
++      if ([delegate respondsToSelector:@selector(scrollViewDidEndDragging:willDecelerate:)]) {
++        [delegate scrollViewDidEndDragging:scrollView
++                              willDecelerate:NO];
++      }
+       host()->SynchronizeVisualProperties();
+       break;
+     }
+@@ -963,7 +970,10 @@
+     UpdateFrameBounds();
+     UIScrollView* scrollView = (UIScrollView*)[ui_view_->view_ superview];
+     [scrollView setContentOffset:root_scroll_offset.ToCGPoint()];
+-    [[scrollView delegate] scrollViewDidScroll:scrollView];
++    id<UIScrollViewDelegate> delegate = [scrollView delegate];
++    if ([delegate respondsToSelector:@selector(scrollViewDidScroll:)]) {
++      [delegate scrollViewDidScroll:scrollView];
++    }
+   } else {
+     UpdateFrameBounds();
+   }

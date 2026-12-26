@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Yoko";
+"NSCameraUsageDescription" = "A site can use the camera for a call, with your permission.";
+"NSMicrophoneUsageDescription" = "A site can use the microphone for a call, with your permission.";
+"NSLocationWhenInUseUsageDescription" = "A site can ask where you are, with your permission.";
+"NSPhotoLibraryUsageDescription" = "A site can use a photo you choose from the library.";

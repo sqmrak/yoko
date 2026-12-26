@@ -1,0 +1,15 @@
+diff --git a/content/shell/BUILD.gn b/content/shell/BUILD.gn
+--- a/content/shell/BUILD.gn
++++ b/content/shell/BUILD.gn
+@@ -58,8 +58,9 @@
+   }
+ }
+ 
+-# Web test support not built on android, but is everywhere else.
+-support_web_tests = !is_android
++# Web test support is not built on android, and the single-process iOS
++# content shell has no web-test mode.
++support_web_tests = !is_android && !is_ios
+ 
+ source_set("android_shell_descriptors") {
+   testonly = true

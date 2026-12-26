@@ -1,0 +1,261 @@
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h
+--- a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h
+@@ -49,6 +49,14 @@
+                                      const egl::AttributeMap &attribs) override;
+     SurfaceImpl *createPbufferSurface(const egl::SurfaceState &state,
+                                       const egl::AttributeMap &attribs) override;
++    egl::Error validateClientBuffer(const egl::Config *config,
++                                    EGLenum type,
++                                    EGLClientBuffer buffer,
++                                    const egl::AttributeMap &attrs) const override;
++    SurfaceImpl *createPbufferFromClientBuffer(const egl::SurfaceState &state,
++                                               EGLenum type,
++                                               EGLClientBuffer buffer,
++                                               const egl::AttributeMap &attrs) override;
+     SurfaceImpl *createPixmapSurface(const egl::SurfaceState &state,
+                                      NativePixmapType nativePixmap,
+                                      const egl::AttributeMap &attribs) override;
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
+--- a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
+@@ -9,6 +9,7 @@
+ #import "libANGLE/renderer/gl/eagl/DisplayEAGL.h"
+ 
+ #import <OpenGLES/EAGL.h>
++#import <OpenGLES/EAGLIOSurface.h>
+ #import <QuartzCore/QuartzCore.h>
+ #import <dlfcn.h>
+ 
+@@ -39,11 +40,12 @@
+ {
+ 
+ EaglContextScope::EaglContextScope(void *context)
+-    : mPrevious([[EAGLContext currentContext] retain]),
++    : mPrevious([EAGLContext currentContext]),
+       mChanged(ToEAGLContext(mPrevious) != ToEAGLContext(context))
+ {
+     if (mChanged)
+     {
++        [ToEAGLContext(mPrevious) retain];
+         [EAGLContext setCurrentContext:ToEAGLContext(context)];
+     }
+ }
+@@ -53,8 +55,8 @@
+     if (mChanged)
+     {
+         [EAGLContext setCurrentContext:ToEAGLContext(mPrevious)];
+-    }
+-    [ToEAGLContext(mPrevious) release];
++        [ToEAGLContext(mPrevious) release];
++    }
+ }
+ 
+ class EaglFunctionTable : public FunctionsGL
+@@ -182,6 +184,40 @@
+     const EGLint height = static_cast<EGLint>(attribs.get(EGL_HEIGHT, 0));
+     return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kOffscreen, nullptr,
+                            width, height, mContext);
++}
++
++egl::Error DisplayEAGL::validateClientBuffer(const egl::Config *config,
++                                              EGLenum type,
++                                              EGLClientBuffer buffer,
++                                              const egl::AttributeMap &attrs) const
++{
++    if (type != EGL_IOSURFACE_ANGLE || !buffer ||
++        attrs.get(EGL_TEXTURE_TYPE_ANGLE) != GL_UNSIGNED_BYTE)
++    {
++        return egl::Error(EGL_BAD_PARAMETER, "unsupported EAGL client buffer");
++    }
++    IOSurfaceRef surface = static_cast<IOSurfaceRef>(buffer);
++    const size_t plane   = attrs.get(EGL_IOSURFACE_PLANE_ANGLE);
++    const auto format    = attrs.get(EGL_TEXTURE_INTERNAL_FORMAT_ANGLE);
++    const size_t bytes   = format == GL_RED ? 1 : format == GL_RG ? 2 : 0;
++    if (!bytes || plane >= IOSurfaceGetPlaneCount(surface) ||
++        IOSurfaceGetBytesPerElementOfPlane(surface, plane) != bytes ||
++        IOSurfaceGetWidthOfPlane(surface, plane) != static_cast<size_t>(attrs.get(EGL_WIDTH)) ||
++        IOSurfaceGetHeightOfPlane(surface, plane) != static_cast<size_t>(attrs.get(EGL_HEIGHT)))
++    {
++        return egl::Error(EGL_BAD_MATCH, "invalid video plane");
++    }
++    return egl::NoError();
++}
++
++SurfaceImpl *DisplayEAGL::createPbufferFromClientBuffer(const egl::SurfaceState &state,
++                                                        EGLenum type,
++                                                        EGLClientBuffer buffer,
++                                                        const egl::AttributeMap &attrs)
++{
++    return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kVideo, nullptr,
++                           attrs.getAsInt(EGL_WIDTH), attrs.getAsInt(EGL_HEIGHT), mContext,
++                           buffer);
+ }
+ 
+ SurfaceImpl *DisplayEAGL::createPixmapSurface(const egl::SurfaceState &state,
+@@ -270,6 +306,11 @@
+ 
+ void DisplayEAGL::generateExtensions(egl::DisplayExtensions *outExtensions) const
+ {
++    outExtensions->iosurfaceClientBuffer =
++        IOSurfaceGetPlaneCount && IOSurfaceGetWidthOfPlane && IOSurfaceGetHeightOfPlane &&
++        IOSurfaceGetBytesPerElementOfPlane && mRenderer->getNativeExtensions().textureRgEXT &&
++        [ToEAGLContext(mContext) respondsToSelector:
++            @selector(texImageIOSurface:target:internalFormat:width:height:format:type:plane:)];
+     outExtensions->postSubBuffer = true;
+     outExtensions->surfacelessContext = true;
+     outExtensions->displayTextureShareGroup = true;
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h
+--- a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h
+@@ -25,6 +25,7 @@
+     {
+         kDrawable,
+         kOffscreen,
++        kVideo,
+     };
+ 
+     EaglSurface(const egl::SurfaceState &state,
+@@ -33,7 +34,8 @@
+                 EGLNativeWindowType drawable,
+                 EGLint width,
+                 EGLint height,
+-                void *context);
++                void *context,
++                EGLClientBuffer video = nullptr);
+     ~EaglSurface() override;
+ 
+     egl::Error initialize(const egl::Display *display) override;
+@@ -69,6 +71,7 @@
+     Mode mMode;
+     void *mDrawable;
+     void *mContext;
++    EGLClientBuffer mVideo;
+     const FunctionsGL *mFunctions;
+     StateManagerGL *mStateManager;
+ 
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm
+--- a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm
+@@ -9,6 +9,10 @@
+ #import "libANGLE/renderer/gl/eagl/EaglSurface.h"
+ 
+ #import <OpenGLES/EAGL.h>
++#import <OpenGLES/EAGLIOSurface.h>
++#include "libANGLE/Surface.h"
++#include "libANGLE/Texture.h"
++#include "libANGLE/renderer/gl/TextureGL.h"
+ #import <QuartzCore/QuartzCore.h>
+ 
+ #include "common/debug.h"
+@@ -44,12 +48,14 @@
+                          EGLNativeWindowType drawable,
+                          EGLint width,
+                          EGLint height,
+-                         void *context)
++                         void *context,
++                         EGLClientBuffer video)
+     : SurfaceGL(state),
+       mMode(mode),
+       mDrawable(mode == Mode::kDrawable ? [static_cast<CAEAGLLayer *>(drawable) retain]
+                                         : nullptr),
+       mContext(context),
++      mVideo(video),
+       mFunctions(renderer->getFunctions()),
+       mStateManager(renderer->getStateManager()),
+       mFramebuffer(0),
+@@ -57,10 +63,20 @@
+       mDepthStencil(0),
+       mWidth(width),
+       mHeight(height)
+-{}
++{
++    if (mVideo)
++    {
++        CFRetain(mVideo);
++    }
++}
+ 
+ EaglSurface::~EaglSurface()
+ {
++    if (mVideo)
++    {
++        CFRelease(mVideo);
++        return;
++    }
+     if (mContext != nullptr)
+     {
+         EaglContextScope current(mContext);
+@@ -90,6 +106,10 @@
+ egl::Error EaglSurface::initialize(const egl::Display *display)
+ {
+     EaglContextScope current(mContext);
++    if (mVideo)
++    {
++        return egl::NoError();
++    }
+     mFunctions->genRenderbuffers(1, &mColor);
+     mFunctions->genRenderbuffers(1, &mDepthStencil);
+     if (mMode == Mode::kDrawable)
+@@ -219,14 +239,32 @@
+                                      gl::Texture *texture,
+                                      EGLint buffer)
+ {
+-    UNIMPLEMENTED();
++    if (!mVideo || texture->getBoundSurface())
++    {
++        return egl::Error(EGL_BAD_MATCH, "expected an unbound video texture");
++    }
++    EaglContextScope current(mContext);
++    const auto &attrs = mState.attributes;
++    const GLenum format = static_cast<GLenum>(attrs.get(EGL_TEXTURE_INTERNAL_FORMAT_ANGLE));
++    mStateManager->bindTexture(gl::TextureType::_2D, GetImplAs<TextureGL>(texture)->getTextureID());
++    if (![AsEAGL(mContext) texImageIOSurface:static_cast<IOSurfaceRef>(mVideo)
++                                      target:GL_TEXTURE_2D
++                              internalFormat:format
++                                       width:mWidth
++                                      height:mHeight
++                                      format:format
++                                        type:GL_UNSIGNED_BYTE
++                                       plane:attrs.getAsInt(EGL_IOSURFACE_PLANE_ANGLE)])
++    {
++        return egl::Error(EGL_BAD_ACCESS, "EAGL could not bind the video plane");
++    }
+     return egl::NoError();
+ }
+ 
+ egl::Error EaglSurface::releaseTexImage(const gl::Context *context, EGLint buffer)
+ {
+-    UNIMPLEMENTED();
+-    return egl::NoError();
++    // TextureGL replaces the native texture when the binding ends
++    return mVideo ? egl::NoError() : egl::Error(EGL_BAD_MATCH);
+ }
+ 
+ void EaglSurface::setSwapInterval(const egl::Display *display, EGLint interval) {}
+@@ -252,6 +290,10 @@
+                                             gl::Framebuffer *framebuffer)
+ {
+     FramebufferGL *framebufferGL = GetImplAs<FramebufferGL>(framebuffer);
++    if (mVideo)
++    {
++        return egl::Error(EGL_BAD_MATCH, "video planes are texture inputs");
++    }
+     ASSERT(framebufferGL->getFramebufferID() == 0);
+     {
+         EaglContextScope current(mContext);
+diff --git a/ui/gl/egl_surface_io_surface.cc b/ui/gl/egl_surface_io_surface.cc
+--- a/ui/gl/egl_surface_io_surface.cc
++++ b/ui/gl/egl_surface_io_surface.cc
+@@ -98,8 +98,10 @@
+   // When creating a pbuffer we need to supply an EGLConfig. On ANGLE and
+   // Swiftshader on Mac, there's only ever one config. Query it from EGL.
+   EGLint numConfigs = 0;
++  const EGLint attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
++                          EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
+   EGLBoolean result =
+-      eglChooseConfig(display_, nullptr, &dummy_config_, 1, &numConfigs);
++      eglChooseConfig(display_, attrs, &dummy_config_, 1, &numConfigs);
+   DCHECK_EQ(result, static_cast<EGLBoolean>(EGL_TRUE));
+   DCHECK_EQ(numConfigs, 1);
+   DCHECK_NE(dummy_config_, EGL_NO_CONFIG_KHR);

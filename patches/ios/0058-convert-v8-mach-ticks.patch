@@ -1,0 +1,32 @@
+diff --git a/v8/src/base/platform/time.cc b/v8/src/base/platform/time.cc
+--- a/v8/src/base/platform/time.cc
++++ b/v8/src/base/platform/time.cc
+@@ -736,14 +736,20 @@
+ TimeTicks TimeTicks::Now() {
+   int64_t ticks;
+ #if V8_OS_DARWIN
+-  static struct mach_timebase_info info = {};
+-  if (info.denom == 0) {
+-    kern_return_t result = mach_timebase_info(&info);
+-    DCHECK_EQ(KERN_SUCCESS, result);
+-    USE(result);
+-  }
+-  ticks = mach_absolute_time() * info.numer /
+-          (Time::kNanosecondsPerMicrosecond * info.denom);
++  static const auto info = [] {
++    mach_timebase_info_data_t ratio{};
++    CHECK_EQ(KERN_SUCCESS, mach_timebase_info(&ratio));
++    return ratio;
++  }();
++  const uint64_t now = mach_absolute_time();
++  if (info.numer == 125 && info.denom == 3) {
++    ticks = now / 24;
++  } else if (info.numer == info.denom) {
++    ticks = now / Time::kNanosecondsPerMicrosecond;
++  } else {
++    const uint64_t divisor = uint64_t{info.denom} * Time::kNanosecondsPerMicrosecond;
++    ticks = now / divisor * info.numer + now % divisor * info.numer / divisor;
++  }
+ #elif V8_OS_SOLARIS
+   ticks = (gethrtime() / Time::kNanosecondsPerMicrosecond);
+ #elif V8_OS_FUCHSIA

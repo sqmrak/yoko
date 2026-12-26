@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yoko rendering checks</title>
+<style>
+    body { font: 16px system-ui }
+    #parent { position: relative; width: 140px; height: 80px }
+    #box { position: absolute; background: green; width: 32px; height: 32px }
+    output { white-space: pre-line }
+</style>
+<div id="parent"><div id="box"></div></div>
+<svg width="140" height="50"><path d="M7 9 L107 9" stroke="green"/></svg>
+<canvas width="96" height="64"></canvas>
+<output></output>
+<script>
+const output = document.querySelector('output');
+function check(name, run) {
+    try {
+        if (!run()) throw Error('unexpected value');
+        output.textContent += name + ' pass\n';
+    } catch (error) {
+        output.textContent += name + ' failed ' + error.message + '\n';
+    }
+}
+
+check('offsets', () => {
+    const box = document.querySelector('#box');
+    for (let i = 0; i < 80; ++i) {
+        box.style.left = i + 'px';
+        box.style.top = (i % 40) + 'px';
+        if (box.offsetLeft !== i || box.offsetTop !== i % 40) return false;
+    }
+    return box.offsetParent === document.querySelector('#parent');
+});
+
+check('path', () => {
+    const path = document.querySelector('path');
+    return path.getPointAtLength(-1).x === 7 && path.getPointAtLength(0).x === 7 &&
+           path.getPointAtLength(50).x === 57 && path.getPointAtLength(120).x === 107;
+});
+
+check('strings', () => {
+    const obj = {length: 1, prototype: 2, undefined: 3, '': 4, 'я': 5};
+    return ['length', 'prototype', 'undefined', '', 'я'].every(
+        (key, i) => obj[JSON.parse(JSON.stringify(key))] === i + 1);
+});
+
+check('WebGL', () => {
+    const canvas = document.querySelector('canvas');
+    const gl = canvas.getContext('webgl', {depth: true, stencil: true});
+    if (!gl) throw Error('context unavailable');
+    const fb = gl.createFramebuffer();
+    const color = gl.createRenderbuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA4, 16, 16);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+    const pixel = new Uint8Array(4);
+    for (const target of [fb, null, fb, null]) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+            throw Error('incomplete framebuffer');
+        gl.clearColor(target ? 1 : 0, target ? 0 : 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        if (pixel[0] !== (target ? 255 : 0) || pixel[1] !== (target ? 0 : 255))
+            throw Error('wrong color');
+    }
+    gl.deleteRenderbuffer(color);
+    gl.deleteFramebuffer(fb);
+    return gl.getError() === gl.NO_ERROR;
+});
+
+let previous = -1;
+let count = 0;
+function frame(time) {
+    if (time <= previous) {
+        output.textContent += 'frame timestamp failed\n';
+        return;
+    }
+    previous = time;
+    if (++count < 120) requestAnimationFrame(frame);
+    else output.textContent += 'frames pass\n';
+}
+requestAnimationFrame(frame);
+</script>

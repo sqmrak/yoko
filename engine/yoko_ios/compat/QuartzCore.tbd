@@ -1,0 +1,9 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/QuartzCore.framework/QuartzCore
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _OBJC_CLASS_$_CAMetalLayer,
+               _OBJC_METACLASS_$_CAMetalLayer ]
+...

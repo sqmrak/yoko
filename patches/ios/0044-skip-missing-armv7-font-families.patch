@@ -1,0 +1,95 @@
+diff --git a/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp b/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp
+--- a/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp
++++ b/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp
+@@ -334,6 +334,28 @@
+         return (CFStringRef)CFArrayGetValueAtIndex(fNames.get(), index);
+     }
+ 
++    const char* resolveFamily(const char* family, SkString& storage) const {
++#if defined(SK_BUILD_FOR_IOS) && defined(__arm__)
++        // iOS 6 maps every font for a missing family or even a different case
++        if (family && fCount && !fCustomCollection) {
++            auto name = make_CFString(family);
++            if (!name) {
++                return nullptr;
++            }
++            for (int i = 0; i < fCount; ++i) {
++                CFStringRef installed = getFamilyNameAt(i);
++                if (CFStringCompare(installed, name.get(), kCFCompareCaseInsensitive)
++                    == kCFCompareEqualTo) {
++                    SkStringFromCFString(installed, &storage);
++                    return storage.isEmpty() ? nullptr : storage.c_str();
++                }
++            }
++            return nullptr;
++        }
++#endif
++        return family;
++    }
++
+     static sk_sp<SkFontStyleSet> CreateSet(CFStringRef cfFamilyName) {
+         SkUniqueCFRef<CFMutableDictionaryRef> cfAttr(
+                  CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+@@ -348,11 +370,17 @@
+     }
+ 
+ public:
++#if defined(SK_BUILD_FOR_IOS) && defined(__arm__)
++    const bool fCustomCollection;
++#endif
+     SkUniqueCFRef<CTFontCollectionRef> fFontCollection;
+     SkFontMgr_Mac(CTFontCollectionRef fontCollection)
+         : fNames(fontCollection ? SkCopyAvailableFontFamilyNames(fontCollection)
+                                 : SkCTFontManagerCopyAvailableFontFamilyNames())
+         , fCount(fNames ? SkToInt(CFArrayGetCount(fNames.get())) : 0)
++#if defined(SK_BUILD_FOR_IOS) && defined(__arm__)
++        , fCustomCollection(fontCollection != nullptr)
++#endif
+         , fFontCollection(fontCollection ? (CTFontCollectionRef)CFRetain(fontCollection)
+                                          : CTFontCollectionCreateFromAvailableFonts(nullptr))
+     {}
+@@ -378,6 +406,8 @@
+     }
+ 
+     sk_sp<SkFontStyleSet> onMatchFamily(const char familyName[]) const override {
++        SkString canonical;
++        familyName = resolveFamily(familyName, canonical);
+         if (!familyName) {
+             return nullptr;
+         }
+@@ -387,6 +417,10 @@
+ 
+     sk_sp<SkTypeface> onMatchFamilyStyle(const char familyName[],
+                                    const SkFontStyle& style) const override {
++        SkString canonical;
++        if (familyName && !(familyName = resolveFamily(familyName, canonical))) {
++            return nullptr;
++        }
+         SkUniqueCFRef<CTFontDescriptorRef> reqDesc = create_descriptor(familyName, style);
+         if (!reqDesc) {
+             return nullptr;
+@@ -412,6 +446,10 @@
+                                                   const SkFontStyle& style,
+                                                   const char* bcp47[], int bcp47Count,
+                                                   SkUnichar character) const override {
++        SkString canonical;
++        if (familyName && !(familyName = resolveFamily(familyName, canonical))) {
++            familyName = "Helvetica";
++        }
+         SkUniqueCFRef<CTFontDescriptorRef> desc = create_descriptor(familyName, style);
+         if (!desc) {
+             return nullptr;
+@@ -508,8 +546,12 @@
+     }
+ 
+     sk_sp<SkTypeface> onLegacyMakeTypeface(const char familyName[], SkFontStyle style) const override {
++        SkString canonical;
+         if (familyName) {
+-            familyName = map_css_names(familyName);
++            familyName = resolveFamily(map_css_names(familyName), canonical);
++            if (!familyName) {
++                familyName = "Helvetica";
++            }
+         }
+ 
+         sk_sp<SkTypeface> face = create_from_name(familyName, style);

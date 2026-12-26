@@ -1,0 +1,19 @@
+diff --git a/base/memory/platform_shared_memory_region.cc b/base/memory/platform_shared_memory_region.cc
+--- a/base/memory/platform_shared_memory_region.cc
++++ b/base/memory/platform_shared_memory_region.cc
+@@ -33,7 +33,14 @@
+     Mode mode,
+     size_t size,
+     const UnguessableToken& guid) {
+-  return TakeOrFail(std::move(handle), mode, size, guid).value();
++  auto region = TakeOrFail(std::move(handle), mode, size, guid);
++#if BUILDFLAG(IS_IOS) && defined(ARCH_CPU_32_BITS)
++  // vm_map can exhaust armv7 address space during the permissions check
++  if (!region.has_value() && region.error() == TakeError::kVmMapFailed) {
++    return {};
++  }
++#endif
++  return std::move(region).value();
+ }
+ 
+ PlatformSharedMemoryRegion::PlatformSharedMemoryRegion() = default;

@@ -1,0 +1,136 @@
+diff --git a/content/shell/BUILD.gn b/content/shell/BUILD.gn
+--- a/content/shell/BUILD.gn
++++ b/content/shell/BUILD.gn
+@@ -49,6 +49,11 @@
+   content_shell_product_name = "Content Shell"
+   content_shell_version = "999.77.34.5"
+   content_shell_major_version = "999"
++
++  # Crash reporting through Crashpad. A non-Mac host has no Apple-generated
++  # Mach messaging for it, and a jailbroken iOS device keeps its own crash
++  # logs, so the iOS content shell can be built without it.
++  content_shell_crash_reporter = !is_fuchsia
+ }
+ 
+ config("content_shell_lib_warnings") {
+@@ -93,7 +98,6 @@
+   ]
+   deps = [
+     ":content_shell_lib",
+-    "//components/crash/core/common:crash_key",
+     "//components/memory_system",
+     "//content/public/app",
+     "//v8",
+@@ -106,10 +110,16 @@
+       "//ui/native_theme",
+     ]
+   }
+-  if (!is_fuchsia) {
++  if (content_shell_crash_reporter) {
+     deps += [
+       "//components/crash/core/app",
+       "//components/crash/core/app:test_support",
++      "//components/crash/core/common:crash_key",
++    ]
++  } else {
++    sources -= [
++      "app/shell_crash_reporter_client.cc",
++      "app/shell_crash_reporter_client.h",
+     ]
+   }
+   if (is_apple) {
+@@ -144,6 +154,9 @@
+     "CONTENT_SHELL_VERSION=\"$content_shell_version\"",
+     "CONTENT_SHELL_MAJOR_VERSION=\"$content_shell_major_version\"",
+   ]
++  if (!content_shell_crash_reporter) {
++    defines += [ "CONTENT_SHELL_NO_CRASH_REPORTER" ]
++  }
+ }
+ 
+ inspector_protocol_generate("protocol_sources") {
+@@ -389,7 +402,7 @@
+       "browser/fuchsia_view_presenter.h",
+     ]
+     deps += [ "//third_party/fuchsia-sdk/sdk/fidl/fuchsia.element:fuchsia.element_hlcpp" ]
+-  } else {
++  } else if (content_shell_crash_reporter) {
+     deps += [
+       "//components/crash/content/browser",
+       "//components/crash/core/app",
+diff --git a/content/shell/app/shell_main_delegate.cc b/content/shell/app/shell_main_delegate.cc
+--- a/content/shell/app/shell_main_delegate.cc
++++ b/content/shell/app/shell_main_delegate.cc
+@@ -23,7 +23,9 @@
+ #include "base/process/current_process.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "build/build_config.h"
++#if !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+ #include "components/crash/core/common/crash_key.h"
++#endif
+ #include "components/memory_system/initializer.h"
+ #include "components/memory_system/parameters.h"
+ #include "content/common/content_constants_internal.h"
+@@ -32,7 +34,9 @@
+ #include "content/public/common/content_switches.h"
+ #include "content/public/common/main_function_params.h"
+ #include "content/public/common/url_constants.h"
++#if !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+ #include "content/shell/app/shell_crash_reporter_client.h"
++#endif
+ #include "content/shell/browser/shell_content_browser_client.h"
+ #include "content/shell/common/shell_content_client.h"
+ #include "content/shell/common/shell_paths.h"
+@@ -57,7 +61,7 @@
+ #include "content/shell/android/shell_descriptors.h"
+ #endif
+ 
+-#if !BUILDFLAG(IS_FUCHSIA)
++#if !BUILDFLAG(IS_FUCHSIA) && !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+ #include "components/crash/core/app/crashpad.h"  // nogncheck
+ #endif
+ 
+@@ -103,7 +107,7 @@
+ #endif
+ };
+ 
+-#if !BUILDFLAG(IS_FUCHSIA)
++#if !BUILDFLAG(IS_FUCHSIA) && !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+ content::ShellCrashReporterClient& GetShellCrashReporterClient() {
+   static base::NoDestructor<content::ShellCrashReporterClient>
+       shell_crash_client;
+@@ -289,7 +293,7 @@
+ // Disable platform crash handling and initialize the crash reporter, if
+ // requested.
+ // TODO(crbug.com/40188745): Implement crash reporter integration for Fuchsia.
+-#if !BUILDFLAG(IS_FUCHSIA)
++#if !BUILDFLAG(IS_FUCHSIA) && !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+           switches::kEnableCrashReporter)) {
+     std::string process_type =
+@@ -307,7 +311,9 @@
+   }
+ #endif  // !BUILDFLAG(IS_FUCHSIA)
+ 
++#if !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+   crash_reporter::InitializeCrashKeys();
++#endif
+ 
+   InitializeResourceBundle();
+ }
+@@ -361,6 +367,7 @@
+ 
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ void ShellMainDelegate::ZygoteForked() {
++#if !defined(CONTENT_SHELL_NO_CRASH_REPORTER)
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+           switches::kEnableCrashReporter)) {
+     std::string process_type =
+@@ -370,6 +377,7 @@
+     crash_reporter::SetFirstChanceExceptionHandler(
+         v8::TryHandleWebAssemblyTrapPosix);
+   }
++#endif
+ }
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ 

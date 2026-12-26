@@ -1,0 +1,111 @@
+diff --git a/ui/events/devices/input_device_observer_ios.mm b/ui/events/devices/input_device_observer_ios.mm
+--- a/ui/events/devices/input_device_observer_ios.mm
++++ b/ui/events/devices/input_device_observer_ios.mm
+@@ -4,7 +4,12 @@
+ 
+ #include "ui/events/devices/input_device_observer_ios.h"
+ 
++#include "build/build_config.h"
++
++// armv7 cannot run ios 14 and its dispatch queues cannot be strong properties
++#if defined(ARCH_CPU_64_BITS)
+ #import <GameController/GameController.h>
++#endif
+ 
+ #include "base/memory/singleton.h"
+ #include "build/blink_buildflags.h"
+@@ -13,6 +18,7 @@
+ #error File can only be included when USE_BLINK is true
+ #endif
+ 
++#if defined(ARCH_CPU_64_BITS)
+ @interface MouseDeviceObserverIOS : NSObject
+ 
+ + (MouseDeviceObserverIOS*)sharedInstance;
+@@ -96,6 +102,7 @@
+ }
+ 
+ @end
++#endif
+ 
+ namespace ui {
+ 
+@@ -111,18 +118,22 @@
+ 
+ void InputDeviceObserverIOS::AddObserver(
+     ui::InputDeviceEventObserver* observer) {
++#if defined(ARCH_CPU_64_BITS)
+   if (observers_.empty()) {
+     [[MouseDeviceObserverIOS sharedInstance] start];
+   }
++#endif
+   observers_.AddObserver(observer);
+ }
+ 
+ void InputDeviceObserverIOS::RemoveObserver(
+     ui::InputDeviceEventObserver* observer) {
+   observers_.RemoveObserver(observer);
++#if defined(ARCH_CPU_64_BITS)
+   if (observers_.empty()) {
+     [[MouseDeviceObserverIOS sharedInstance] stop];
+   }
++#endif
+ }
+ 
+ void InputDeviceObserverIOS::NotifyObserversDeviceConfigurationChanged(
+diff --git a/device/gamepad/BUILD.gn b/device/gamepad/BUILD.gn
+--- a/device/gamepad/BUILD.gn
++++ b/device/gamepad/BUILD.gn
+@@ -142,19 +142,25 @@
+   }
+ 
+   if (is_apple) {
+-    sources += [
+-      "game_controller_data_fetcher_mac.h",
+-      "game_controller_data_fetcher_mac.mm",
+-      "game_controller_gamepad.h",
+-      "game_controller_gamepad.mm",
+-      "gamepad_standard_mappings_mac.mm",
+-    ]
++    sources += [ "gamepad_standard_mappings_mac.mm" ]
+     frameworks = [
+       "CoreFoundation.framework",
+-      "CoreHaptics.framework",
+       "Foundation.framework",
+-      "GameController.framework",
+-    ]
++    ]
++
++    # the gamepad fetcher needs ios 14, which cannot run armv7
++    if (!is_ios || current_cpu != "arm") {
++      sources += [
++        "game_controller_data_fetcher_mac.h",
++        "game_controller_data_fetcher_mac.mm",
++        "game_controller_gamepad.h",
++        "game_controller_gamepad.mm",
++      ]
++      frameworks += [
++        "CoreHaptics.framework",
++        "GameController.framework",
++      ]
++    }
+ 
+     if (is_mac) {
+       sources += [
+diff --git a/device/gamepad/gamepad_platform_data_fetcher.h b/device/gamepad/gamepad_platform_data_fetcher.h
+--- a/device/gamepad/gamepad_platform_data_fetcher.h
++++ b/device/gamepad/gamepad_platform_data_fetcher.h
+@@ -55,9 +55,13 @@
+ 
+ #elif BUILDFLAG(IS_APPLE)
+ 
++// the armv7 gamepad target drops the fetcher: its ios 5 runtime cannot import
++// the game controller header whose ios 14 classes use strong dispatch queues
++#if !BUILDFLAG(IS_IOS) || !defined(ARCH_CPU_ARMEL)
+   if (GameControllerDataFetcherMac::IsAvailable()) {
+     manager->AddFactory(new GameControllerDataFetcherMac::Factory());
+   }
++#endif
+ #if BUILDFLAG(IS_MAC)
+   manager->AddFactory(new GamepadPlatformDataFetcherMac::Factory());
+   manager->AddFactory(new NintendoDataFetcher::Factory());

@@ -1,0 +1,116 @@
+diff --git a/v8/src/heap/factory.cc b/v8/src/heap/factory.cc
+--- a/v8/src/heap/factory.cc
++++ b/v8/src/heap/factory.cc
+@@ -3,6 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #include "src/heap/factory.h"
++#if V8_OS_IOS
++#include "yoko_ios/core/yk_performance.h"
++#endif
+ 
+ #include <algorithm>  // For copy
+ #include <memory>     // For shared_ptr<>
+@@ -253,6 +256,15 @@
+   }
+ #endif  // ENABLE_DISASSEMBLER
+ 
++#if V8_OS_IOS
++  switch (kind_) {
++    case CodeKind::BASELINE: yoko::RecordCode(yoko::Baseline); break;
++    case CodeKind::MAGLEV: yoko::RecordCode(yoko::Maglev); break;
++    case CodeKind::TURBOFAN_JS: yoko::RecordCode(yoko::TurboFan); break;
++    case CodeKind::REGEXP: yoko::RecordCode(yoko::RegExp); break;
++    default: break;
++  }
++#endif
+   return code;
+ }
+ 
+diff --git a/v8/src/init/v8.cc b/v8/src/init/v8.cc
+--- a/v8/src/init/v8.cc
++++ b/v8/src/init/v8.cc
+@@ -3,6 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #include "src/init/v8.h"
++#if V8_OS_IOS
++#include "yoko_ios/core/yk_performance.h"
++#endif
+ 
+ #include <fstream>
+ 
+@@ -188,6 +191,9 @@
+ #endif
+ 
+   FlagList::EnforceFlagImplications();
++#if V8_OS_IOS
++  yoko::jit_state.store(v8_flags.jitless ? 1u : 2u, std::memory_order_relaxed);
++#endif
+ 
+   // Initialize the default FlagList::Hash.
+   FlagList::Hash();
+diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+--- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
++++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+@@ -23,6 +23,7 @@
+  * THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
++#include "yoko_ios/shell/yk_blink_time.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_initializer.h"
+ 
+ #include <algorithm>
+@@ -1055,6 +1056,14 @@
+   DCHECK(ThreadStateStorage::MainThreadStateStorage());
+ 
+   InitializeV8Common(isolate);
++  // only the main isolate contributes to foreground GC pauses
++  static base::TimeTicks gc_start;
++  isolate->AddGCPrologueCallback([](v8::Isolate*, v8::GCType, v8::GCCallbackFlags) {
++    gc_start = yoko::StartMeasurement();
++  });
++  isolate->AddGCEpilogueCallback([](v8::Isolate*, v8::GCType, v8::GCCallbackFlags) {
++    yoko::FinishMeasurement(yoko::Collection, gc_start);
++  });
+ 
+   isolate->AddMessageListenerWithErrorLevel(
+       MessageHandlerInMainThread,
+diff --git a/third_party/blink/renderer/core/frame/local_frame_view.cc b/third_party/blink/renderer/core/frame/local_frame_view.cc
+--- a/third_party/blink/renderer/core/frame/local_frame_view.cc
++++ b/third_party/blink/renderer/core/frame/local_frame_view.cc
+@@ -24,6 +24,7 @@
+  * Boston, MA 02110-1301, USA.
+  */
+ 
++#include "yoko_ios/shell/yk_blink_time.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+ 
+ #include <algorithm>
+@@ -683,6 +684,7 @@
+   "blink,benchmark,rail," TRACE_DISABLED_BY_DEFAULT("blink.debug.layout")
+ 
+ void LocalFrameView::PerformLayout() {
++  yoko::BlinkTime timer(yoko::Layout);
+   ScriptForbiddenScope forbid_script;
+ 
+   has_pending_layout_ = false;
+diff --git a/third_party/blink/renderer/core/css/style_engine.cc b/third_party/blink/renderer/core/css/style_engine.cc
+--- a/third_party/blink/renderer/core/css/style_engine.cc
++++ b/third_party/blink/renderer/core/css/style_engine.cc
+@@ -27,6 +27,7 @@
+  * Boston, MA 02110-1301, USA.
+  */
+ 
++#include "yoko_ios/shell/yk_blink_time.h"
+ #include "third_party/blink/renderer/core/css/style_engine.h"
+ 
+ #include <algorithm>
+@@ -4023,6 +4024,7 @@
+ 
+   SelectorFilterParentScope filter_scope(
+       parent, SelectorFilterParentScope::ScopeType::kRoot);
++  yoko::BlinkTime timer(yoko::Style);
+   root_element.RecalcStyle(change, style_recalc_context);
+ 
+   for (ContainerNode* ancestor = root_element.GetStyleRecalcParent(); ancestor;

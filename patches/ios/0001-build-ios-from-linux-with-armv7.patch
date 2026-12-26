@@ -1,0 +1,550 @@
+diff --git a/build/BUILD.gn b/build/BUILD.gn
+--- a/build/BUILD.gn
++++ b/build/BUILD.gn
+@@ -56,9 +56,26 @@
+   flags += [ "ENABLE_BUILTIN_SEARCH_PROVIDER_ASSETS=$enable_builtin_search_provider_assets" ]
+ }
+ 
++import("//build/config/apple/mobile_config.gni")
++
+ buildflag_header("blink_buildflags") {
+   header = "blink_buildflags.h"
+-  flags = [ "USE_BLINK=$use_blink" ]
++
++  # A single-process iOS embedder that does not use BrowserEngineKit.
++  _ios_environment_kit = is_ios && use_blink && ios_use_browser_engine_kit
++
++  # True when the image is linked for an older iOS than the code is compiled
++  # for; code newer than the link floor must be checked at run time.
++  _ios_legacy_runtime = false
++  if (is_ios) {
++    _ios_legacy_runtime = ios_link_deployment_target != ios_deployment_target
++  }
++
++  flags = [
++    "USE_BLINK=$use_blink",
++    "IOS_USE_BROWSER_ENGINE_KIT=$_ios_environment_kit",
++    "IOS_LEGACY_RUNTIME=$_ios_legacy_runtime",
++  ]
+ }
+ 
+ buildflag_header("chromecast_buildflags") {
+diff --git a/build/config/apple/arch.gni b/build/config/apple/arch.gni
+--- a/build/config/apple/arch.gni
++++ b/build/config/apple/arch.gni
+@@ -13,6 +13,11 @@
+ 
+ archs_mapping = {
+   ios = {
++    arm = {
++      clang_arch = "armv7"
++      dsym_arch = "arm"
++    }
++
+     arm64 = {
+       clang_arch = "arm64"
+       dsym_arch = "aarch64"
+diff --git a/build/config/apple/mobile_config.gni b/build/config/apple/mobile_config.gni
+--- a/build/config/apple/mobile_config.gni
++++ b/build/config/apple/mobile_config.gni
+@@ -5,6 +5,11 @@
+ import("//build/config/features.gni")  # For `use_blink`
+ 
+ declare_args() {
++  # Whether the iOS Blink port takes its process, kernel-event, text and layer
++  # services from BrowserEngineKit (iOS 17.4 and later). A single-process
++  # embedder on older systems sets this false.
++  ios_use_browser_engine_kit = use_blink
++
+   # Configure the environment for which to build. Could be either "device",
+   # "simulator" or "catalyst". Must be specified.
+   target_environment = ""
+diff --git a/build/config/compiler/BUILD.gn b/build/config/compiler/BUILD.gn
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -988,7 +988,12 @@
+     # sequences, ignoring the platform, when stderr is not a terminal.
+     rustflags += [ "--color=always" ]
+   }
+-  if (rust_abi_target != "") {
++  if (rust_abi_target_spec != "") {
++    rustflags += [
++      "--target=" + rebase_path(rust_abi_target_spec, root_build_dir),
++      "-Zunstable-options",
++    ]
++  } else if (rust_abi_target != "") {
+     rustflags += [ "--target=$rust_abi_target" ]
+   }
+   if (!use_thin_lto || !toolchain_supports_rust_thin_lto) {
+@@ -2001,8 +2006,9 @@
+     ldflags += [ "-Wl,--no-warn-duplicate-rpath" ]
+   }
+ 
+-  # TODO(crbug.com/355446806): Clean up and enable.
+-  if (is_apple) {
++  # TODO(crbug.com/355446806): Clean up and enable. (The cctools ld64 used
++  # when linking from a non-Mac host does not know the flag.)
++  if (is_apple && (use_lld || host_os == "mac")) {
+     ldflags += [ "-Wl,-no_warn_duplicate_libraries" ]
+   }
+ 
+diff --git a/build/config/compiler/compiler.gni b/build/config/compiler/compiler.gni
+--- a/build/config/compiler/compiler.gni
++++ b/build/config/compiler/compiler.gni
+@@ -99,10 +99,13 @@
+   # - On zos.
+   # - When `experimental_linker_path` is set.
+   # - On iOS for arm64e (not yet supported by lld).
++  # - On iOS for 32-bit ARM, which Xcode linked with ld64 (branch islands for
++  #   Thumb calls, and an image older dyld reads).
+   # - When using the Apple linker.
+   use_lld =
+       is_clang && current_os != "zos" && linker_path == "" &&
+-      !(is_ios && current_cpu == "arm64e") && !use_mold && !use_apple_linker
++      !(is_ios && (current_cpu == "arm64e" || current_cpu == "arm")) &&
++      !use_mold && !use_apple_linker
+ }
+ 
+ declare_args() {
+diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
+--- a/build/config/ios/BUILD.gn
++++ b/build/config/ios/BUILD.gn
+@@ -83,13 +83,48 @@
+     cflags_objcc += [ "-fsanitize-coverage=func,trace-pc-guard" ]
+   }
+ 
+-  ldflags = common_flags
+-
+-  # This is on by default in ld64 for our deployment target, but not yet
+-  # in ld64.lld. Force it on.
+-  if (ios_deployment_target != "11.0" && ios_deployment_target != "12.0" &&
+-      ios_deployment_target != "13.0" && ios_deployment_target != "13.4" &&
+-      ios_deployment_target != "14.0") {
++  ldflags = [
++    "-target",
++    "$triplet_cpu-$triplet_os$ios_link_deployment_target$triplet_environment",
++  ]
++
++  if (ios_emulated_tls) {
++    cflags += [ "-femulated-tls" ]
++  }
++
++  if (ios_link_deployment_target != ios_deployment_target) {
++    # The system C++ runtime below iOS 11 has no aligned operator new; the
++    # build's libc++ does.
++    cflags_cc = [ "-faligned-allocation" ]
++    cflags_objcc += [ "-faligned-allocation" ]
++
++    # Use the Objective-C runtime of the link floor: older libobjc lacks the
++    # allocation and optimized property setters of newer runtimes.
++    cflags_objc = [ "-fobjc-runtime=ios-$ios_link_deployment_target" ]
++    cflags_objcc += [ "-fobjc-runtime=ios-$ios_link_deployment_target" ]
++
++    # Before iOS 6 dispatch objects are not Objective-C objects.
++    if (ios_link_deployment_target == "5.0" ||
++        ios_link_deployment_target == "5.1") {
++      defines += [ "OS_OBJECT_USE_OBJC=0" ]
++    }
++  }
++
++  if (current_cpu == "arm") {
++    # Thumb-2 is both smaller and what Xcode emitted for armv7.
++    cflags += [ "-mthumb" ]
++    asmflags += [ "-mthumb" ]
++  }
++
++  # Chained fixups need a dyld newer than the link floor and do not exist on
++  # 32-bit ARM.
++  if (ios_link_deployment_target != "11.0" &&
++      ios_link_deployment_target != "12.0" &&
++      ios_link_deployment_target != "13.0" &&
++      ios_link_deployment_target != "13.4" &&
++      ios_link_deployment_target != "14.0" &&
++      ios_link_deployment_target == ios_deployment_target &&
++      current_cpu != "arm") {
+     ldflags += [ "-Wl,-fixup_chains" ]
+   }
+ 
+@@ -138,13 +173,36 @@
+     ]
+   }
+ 
++  if (ios_link_sdk_path == "") {
++    _link_flags = common_flags
++  } else {
++    _link_flags = [
++      "-isysroot",
++      ios_link_sdk_path,
++      "-Wl,-undefined,dynamic_lookup",
++    ]
++  }
++
++  # Code built for a newer iOS than it is linked for must not name a framework
++  # the older system lacks as a load-time requirement. The driver turns each
++  # framework into a weak link; the symbols then resolve to null on the old
++  # system and the embedder checks them.
++  if (ios_link_deployment_target != ios_deployment_target) {
++    _link_flags += [ "-Wcrl,legacy_weak_frameworks" ]
++  }
++
+   asmflags = common_flags
+   cflags = common_flags
+-  ldflags = common_flags
++  ldflags = _link_flags
+ }
+ 
+ config("ios_executable_flags") {
+   ldflags = []
++
++  # crt1.3.1.o is the start-up object of an executable older than iOS 6.
++  if (ios_crt_dir != "") {
++    lib_dirs = [ ios_crt_dir ]
++  }
+ 
+   # On "catalyst", the bundle structure is different (uses the same structure
+   # as a regular macOS app), so an additional -rpath is required.
+diff --git a/build/config/ios/ios_sdk.gni b/build/config/ios/ios_sdk.gni
+--- a/build/config/ios/ios_sdk.gni
++++ b/build/config/ios/ios_sdk.gni
+@@ -17,6 +17,13 @@
+   # value of target_environment.
+   ios_bin_path = ""
+   ios_sdk_path = ""
++  # SDK build number when ios_sdk_path names an SDK outside Xcode.
++  ios_sdk_build = ""
++  # A start-up object directory holding crt1.3.1.o for images older than iOS 6.
++  ios_crt_dir = ""
++  # SDK whose stubs are linked against; empty: the compile SDK. Its $ld$
++  # directives put a symbol where the oldest supported iOS has it.
++  ios_link_sdk_path = ""
+   ios_sdk_name = ""
+   ios_sdk_version = ""
+   ios_sdk_platform = ""
+@@ -138,6 +145,8 @@
+   } else {
+     ios_platform_build = ios_sdk_build
+   }
++} else {
++  ios_platform_build = ios_sdk_build
+ }
+ 
+ _sdk_root = rebase_path(ios_sdk_path, root_build_dir)
+diff --git a/build/config/ios/ios_sdk_overrides.gni b/build/config/ios/ios_sdk_overrides.gni
+--- a/build/config/ios/ios_sdk_overrides.gni
++++ b/build/config/ios/ios_sdk_overrides.gni
+@@ -15,10 +15,25 @@
+   } else {
+     ios_deployment_target = "18.0"
+   }
++
++  # Oldest iOS the linked image declares. Empty: the compile target. A host
++  # clang cannot target 32-bit ARM below iOS 9, so build for 9 and link for 5.
++  ios_link_deployment_target = ""
++
++  # Put thread_local in pthread keys instead of dyld's thread-local storage.
++  ios_emulated_tls = false
+ }
+ 
+-# Always assert that ios_deployment_target is used on non-iOS platforms to
+-# prevent unused args warnings.
++if (ios_link_deployment_target == "") {
++  ios_link_deployment_target = ios_deployment_target
++}
++
++# Always assert the args are used on non-iOS platforms to prevent unused args
++# warnings.
+ if (!is_ios) {
+-  not_needed([ "ios_deployment_target" ])
++  not_needed([
++    "ios_deployment_target",
++    "ios_link_deployment_target",
++    "ios_emulated_tls",
++  ])
+ }
+diff --git a/build/config/rust.gni b/build/config/rust.gni
+--- a/build/config/rust.gni
++++ b/build/config/rust.gni
+@@ -211,6 +211,7 @@
+ # (see '*_toolchain_supports_platform above') to enable experimentation with
+ # other toolchains.
+ rust_abi_target = ""
++rust_abi_target_spec = ""
+ if (is_linux || is_chromeos) {
+   if (current_cpu == "arm64") {
+     rust_abi_target = "aarch64-unknown-linux-gnu"
+@@ -311,7 +312,10 @@
+       assert(false, "unsupported target_platform=$target_platform")
+     }
+   } else if (current_cpu == "arm") {
+-    rust_abi_target = "armv7s-apple-ios"
++    # rustc's armv7s target assumes the A6's integer divide and VFPv4. The
++    # A4 and A5 are Cortex-A8/A9; the JSON file describes that target.
++    rust_abi_target = "armv7-apple-ios"
++    rust_abi_target_spec = "//build/rust/targets/armv7-apple-ios.json"
+   } else if (current_cpu == "x64") {
+     if (target_platform == "iphoneos") {
+       if (target_environment == "simulator") {
+diff --git a/build/gn_logs.gni b/build/gn_logs.gni
+--- a/build/gn_logs.gni
++++ b/build/gn_logs.gni
+@@ -25,11 +25,13 @@
+ 
+ if (target_os == "ios") {
+   import("//build/config/ios/ios_sdk.gni")
+-  import("//build/config/mac/mac_sdk.gni")
+   build_gn_logs += [ "### ios_sdk.gni ###" ] + ios_sdk_logs
+   build_gn_logs += [ "" ]
+-  build_gn_logs += [ "### mac_sdk.gni ###" ] + mac_sdk_logs
+-  build_gn_logs += [ "" ]
++  if (host_os == "mac") {
++    import("//build/config/mac/mac_sdk.gni")
++    build_gn_logs += [ "### mac_sdk.gni ###" ] + mac_sdk_logs
++    build_gn_logs += [ "" ]
++  }
+ }
+ 
+ if (target_os == "mac") {
+diff --git a/build_overrides/build.gni b/build_overrides/build.gni
+--- a/build_overrides/build.gni
++++ b/build_overrides/build.gni
+@@ -100,5 +100,6 @@
+   }
+ 
+   assert(current_os != "ios" || use_system_xcode)
+-  assert(host_os == "mac" || !use_system_xcode)
++  # A Linux host builds iOS against the SDK and tools the arguments name.
++  assert(host_os == "mac" || !use_system_xcode || is_ios)
+ }
+diff --git a/build/rust/gni_impl/BUILD.gn b/build/rust/gni_impl/BUILD.gn
+--- a/build/rust/gni_impl/BUILD.gn
++++ b/build/rust/gni_impl/BUILD.gn
+@@ -40,11 +40,15 @@
+ # variable from `//build/rust/gni_impl/rustc_print_cfg.gni`).
+ action("rustc_print_cfg") {
+   script = "rustc_print_cfg.py"
++  _target = rust_abi_target
++  if (rust_abi_target_spec != "") {
++    _target = rebase_path(rust_abi_target_spec, root_build_dir)
++  }
+   args = [
+     "--rust-prefix",
+     rebase_path("${rust_sysroot}/bin", root_build_dir),
+     "--target",
+-    rust_abi_target,
++    _target,
+     "--output-path",
+     rebase_path(rustc_print_cfg_path, root_build_dir),
+   ]
+diff --git a/build/rust/gni_impl/rustc_print_cfg.py b/build/rust/gni_impl/rustc_print_cfg.py
+--- a/build/rust/gni_impl/rustc_print_cfg.py
++++ b/build/rust/gni_impl/rustc_print_cfg.py
+@@ -37,6 +37,8 @@
+   # output of `--print-cfg`.  If so, then consider also passing extra `args`
+   # (derived from `rustflags` maybe?).
+   args = [rustc_path, "--print=cfg", f"--target={target}"]
++  if target.endswith('.json'):
++    args.append('-Zunstable-options')
+ 
+   os.makedirs(os.path.dirname(output_path), exist_ok=True)
+   with open(output_path, 'w') as output_file:
+diff --git a/build/rust/known-target-triples.txt b/build/rust/known-target-triples.txt
+--- a/build/rust/known-target-triples.txt
++++ b/build/rust/known-target-triples.txt
+@@ -23,6 +23,7 @@
+ armv7-linux-androideabi
+ armv7-unknown-linux-gnueabi
+ armv7-unknown-linux-gnueabihf
++armv7-apple-ios
+ armv7s-apple-ios
+ i386-apple-ios
+ i686-linux-android
+diff --git a/build/rust/targets/armv7-apple-ios.json b/build/rust/targets/armv7-apple-ios.json
+new file mode 100644
+--- /dev/null
++++ b/build/rust/targets/armv7-apple-ios.json
+@@ -0,0 +1,40 @@
++{
++  "abi-return-struct-as-int": true,
++  "arch": "arm",
++  "archive-format": "darwin",
++  "binary-format": "mach-o",
++  "cpu": "cortex-a8",
++  "crt-objects-fallback": "false",
++  "data-layout": "e-m:o-p:32:32-Fi8-f64:32:64-v64:32:64-v128:32:128-a:0:32-n32-S32",
++  "debuginfo-kind": "dwarf-dsym",
++  "dll-suffix": ".dylib",
++  "dynamic-linking": true,
++  "eh-frame-header": false,
++  "emit-debug-gdb-scripts": false,
++  "features": "+v7,+vfp3,+neon",
++  "frame-pointer": "always",
++  "function-sections": false,
++  "has-rpath": true,
++  "has-thread-local": false,
++  "is-like-darwin": true,
++  "link-env": [ "ZERO_AR_DATE=1" ],
++  "link-env-remove": [ "MACOSX_DEPLOYMENT_TARGET" ],
++  "linker-flavor": "darwin-cc",
++  "linker-is-gnu": false,
++  "lld-flavor": "darwin",
++  "llvm-floatabi": "hard",
++  "llvm-target": "armv7-apple-ios",
++  "max-atomic-width": 64,
++  "metadata": {
++    "description": "ARMv7-A (Cortex-A8) iOS: Yoko's 32-bit target",
++    "host_tools": false,
++    "std": true,
++    "tier": 3
++  },
++  "os": "ios",
++  "split-debuginfo": "packed",
++  "supported-split-debuginfo": [ "packed", "unpacked", "off" ],
++  "target-family": [ "unix" ],
++  "target-pointer-width": 32,
++  "vendor": "apple"
++}
+diff --git a/build/toolchain/apple/linker_driver.py b/build/toolchain/apple/linker_driver.py
+--- a/build/toolchain/apple/linker_driver.py
++++ b/build/toolchain/apple/linker_driver.py
+@@ -7,6 +7,7 @@
+ import os
+ import os.path
+ import re
++import shlex
+ import shutil
+ import subprocess
+ import sys
+@@ -149,8 +150,11 @@
+         self._linker_driver_actions = {}
+         self._linker_driver_pre_actions = {}
+         self._compiler_driver_args = []
++        weak_frameworks = False
+         for index, arg in enumerate(self._args[1:]):
+-            if arg.startswith(LINKER_DRIVER_COMPILER_ARG_PREFIX):
++            if arg == LINKER_DRIVER_ARG_PREFIX + 'legacy_weak_frameworks':
++                weak_frameworks = True
++            elif arg.startswith(LINKER_DRIVER_COMPILER_ARG_PREFIX):
+                 assert not self._driver_path
+                 self._driver_path = arg[len(LINKER_DRIVER_COMPILER_ARG_PREFIX
+                                             ):]
+@@ -180,6 +184,11 @@
+         # `-LinkWrapper,add-whole-archive`.
+         self._compiler_driver_args = whole_archive.wrap_with_whole_archive(
+             self._compiler_driver_args, is_apple=True)
++        self._compiler_driver_args = _without_empty_archives(
++            self._compiler_driver_args)
++        if weak_frameworks:
++            self._compiler_driver_args = _with_weak_frameworks(
++                self._compiler_driver_args)
+ 
+         linker_driver_outputs = [self._get_linker_output()]
+ 
+@@ -540,6 +549,65 @@
+     return paths
+ 
+ 
++def _empty_archive(path):
++    """True for the eight-byte "!<arch>\n" alink writes for an empty archive.
++
++    The cctools ld64 used on a non-Mac host rejects the file; lld and Xcode's
++    ld are content to leave it out.
++    """
++    return (path.endswith('.a') and os.path.isfile(path) and
++            os.path.getsize(path) == 8)
++
++
++def _filter_response_files(args, tokens_hook):
++    """Applies |tokens_hook| to every response file the link names."""
++    result = []
++    for arg in args:
++        if arg.startswith('@') and os.path.isfile(arg[1:]):
++            with open(arg[1:]) as handle:
++                tokens = shlex.split(handle.read())
++            changed = tokens_hook(tokens)
++            if changed != tokens:
++                rewritten = arg[1:] + '.linker_driver'
++                with open(rewritten, 'w') as handle:
++                    handle.write(' '.join(shlex.quote(token) for token in changed))
++                arg = '@' + rewritten
++        result.append(arg)
++    return result
++
++
++def _without_empty_archives(args):
++    def keep(tokens):
++        return [token for token in tokens if not _empty_archive(token)]
++    return _filter_response_files([arg for arg in args
++                                   if not _empty_archive(arg)], keep)
++
++
++def _weak_framework_tokens(tokens):
++    result = []
++    index = 0
++    while index < len(tokens):
++        if (tokens[index] == '-framework' and index + 1 < len(tokens) and
++                not tokens[index + 1].startswith('-')):
++            result += ['-weak_framework', tokens[index + 1]]
++            index += 2
++            continue
++        result.append(tokens[index])
++        index += 1
++    return result
++
++
++def _with_weak_frameworks(args):
++    """Links every framework weakly.
++
++    A binary linked for an older iOS than its framework stubs: a framework the
++    system does not have must be absent rather than a load-time failure. Calls
++    then read zero for a function or nil for a class and the embedder checks.
++    """
++    return _filter_response_files(
++        _weak_framework_tokens(args), _weak_framework_tokens)
++
++
+ def _remove_path(path):
+     """Removes the file or directory at |path| if it exists."""
+     if os.path.exists(path):
+diff --git a/build/toolchain/apple/toolchain.gni b/build/toolchain/apple/toolchain.gni
+--- a/build/toolchain/apple/toolchain.gni
++++ b/build/toolchain/apple/toolchain.gni
+@@ -632,6 +632,11 @@
+       # appropriate binary if there are multiple installs.
+       nm = "${prefix}llvm-nm"
+       otool = "${prefix}llvm-otool"
++      if (!toolchain_uses_lld) {
++        # The clang package has no llvm-otool; the cctools install with ld64
++        # has otool beside it.
++        otool = invoker.bin_path + "otool"
++      }
+ 
+       link_command = "$linker_driver_env $linker_driver"
+       link_command += " -Wcrl,otoolpath,$otool -Wcrl,nmpath,$nm"
+diff --git a/build/toolchain/ios/BUILD.gn b/build/toolchain/ios/BUILD.gn
+--- a/build/toolchain/ios/BUILD.gn
++++ b/build/toolchain/ios/BUILD.gn
+@@ -62,6 +62,12 @@
+   }
+ }
+ 
++ios_all_toolchains("ios_clang_arm") {
++  toolchain_args = {
++    current_cpu = "arm"
++  }
++}
++
+ ios_all_toolchains("ios_clang_arm64") {
+   toolchain_args = {
+     current_cpu = "arm64"
+diff --git a/third_party/blink/renderer/build/scripts/scripts.gni b/third_party/blink/renderer/build/scripts/scripts.gni
+--- a/third_party/blink/renderer/build/scripts/scripts.gni
++++ b/third_party/blink/renderer/build/scripts/scripts.gni
+@@ -86,7 +86,7 @@
+ if (host_os == "win") {
+   # TODO: crbug.com/431264806 - Switch to CIPD package.
+   gperf_exe = "//third_party/gperf/bin/gperf.exe"
+-} else if (is_ios) {
++} else if (is_ios && host_os == "mac") {
+   # $ios_toolchains_path is a source absolute path under $root_build_dir.
+   # GN complains since there is no target that generates it.
+   # This is a workaround to get a system absolute path for the SDK binary dir.

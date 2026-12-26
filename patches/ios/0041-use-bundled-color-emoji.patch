@@ -1,0 +1,57 @@
+diff --git a/third_party/blink/renderer/platform/fonts/ios/font_cache_ios.mm b/third_party/blink/renderer/platform/fonts/ios/font_cache_ios.mm
+--- a/third_party/blink/renderer/platform/fonts/ios/font_cache_ios.mm
++++ b/third_party/blink/renderer/platform/fonts/ios/font_cache_ios.mm
+@@ -4,7 +4,14 @@
+ 
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ 
++#import <Foundation/Foundation.h>
++
++#include "base/no_destructor.h"
+ #include "skia/ext/font_utils.h"
++#include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
++#include "third_party/skia/include/core/SkFontMgr.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++#include "third_party/skia/include/ports/SkFontMgr_Fontations.h"
+ #include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
+ 
+ namespace blink {
+@@ -30,13 +37,31 @@
+     UChar32 character,
+     const SimpleFontData* font_data_to_substitute,
+     FontFallbackPriority fallback_priority) {
+-  sk_sp<SkFontMgr> font_mgr(skia::DefaultFontMgr());
+-  std::string family_name = font_description.Family().FamilyName().Utf8();
+-  Bcp47Vector locales =
+-      GetBcp47LocaleForRequest(font_description, fallback_priority);
+-  sk_sp<SkTypeface> typeface(font_mgr->matchFamilyStyleCharacter(
+-      family_name.c_str(), font_description.SkiaFontStyle(), locales.data(),
+-      locales.size(), character));
++  sk_sp<SkTypeface> typeface;
++  if (IsEmojiPresentationEmoji(fallback_priority)) {
++    // iOS 6 CoreText cannot draw the bundled CBDT bitmap strike
++    static const base::NoDestructor<sk_sp<SkTypeface>> emoji([] {
++      NSString* path = [[NSBundle mainBundle] pathForResource:@"AppleColorEmoji"
++                                                      ofType:@"ttf"];
++      if (!path) {
++        return sk_sp<SkTypeface>();
++      }
++      return SkFontMgr_New_Fontations_Empty()->makeFromFile(
++          [path fileSystemRepresentation]);
++    }());
++    if (*emoji && (*emoji)->unicharToGlyph(character)) {
++      typeface = *emoji;
++    }
++  }
++  if (!typeface) {
++    sk_sp<SkFontMgr> font_mgr(skia::DefaultFontMgr());
++    std::string family_name = font_description.Family().FamilyName().Utf8();
++    Bcp47Vector locales =
++        GetBcp47LocaleForRequest(font_description, fallback_priority);
++    typeface = font_mgr->matchFamilyStyleCharacter(
++        family_name.c_str(), font_description.SkiaFontStyle(), locales.data(),
++        locales.size(), character);
++  }
+   if (!typeface) {
+     return nullptr;
+   }

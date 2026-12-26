@@ -1,0 +1,23 @@
+diff --git a/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp b/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp
+--- a/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp
++++ b/third_party/skia/src/ports/SkFontMgr_mac_ct.cpp
+@@ -18,6 +18,8 @@
+ #include <CoreGraphics/CoreGraphics.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <dlfcn.h>
++
++extern "C" CFArrayRef yk_copy_font_family_names(void);
+ #endif
+ 
+ #include "include/core/SkData.h"
+@@ -315,9 +317,7 @@
+     if (ctFontManagerCopyAvailableFontFamilyNames) {
+         return SkUniqueCFRef<CFArrayRef>(ctFontManagerCopyAvailableFontFamilyNames());
+     }
+-    SkUniqueCFRef<CTFontCollectionRef> collection(
+-        CTFontCollectionCreateFromAvailableFonts(nullptr));
+-    return SkUniqueCFRef<CFArrayRef>(SkCopyAvailableFontFamilyNames(collection.get()));
++    return SkUniqueCFRef<CFArrayRef>(yk_copy_font_family_names());
+ #else
+     return SkUniqueCFRef<CFArrayRef>(CTFontManagerCopyAvailableFontFamilyNames());
+ #endif

@@ -1,0 +1,224 @@
+# Yoko's Chromium overlay. This directory is copied into the Chromium tree as
+# //yoko_ios. The content layer is one process on iOS 5 and later; see
+# docs/porting.md.
+
+declare_args() {
+  # The functions in the order the linker is to lay them out, empty by
+  # default. tools/engine/order.py produces a file from a profiled build.
+  yoko_order_file = ""
+}
+
+config("yoko_legacy") {
+  defines = [
+    "IOS_LEGACY_RUNTIME",
+    "OS_OBJECT_USE_OBJC=0",
+  ]
+  cflags = [ "-Wno-deprecated-declarations" ]
+  cflags_objc = [
+    "-fno-objc-arc",
+    "-Wno-deprecated-implementations",
+  ]
+  cflags_objcc = [
+    "-fno-objc-arc",
+    "-Wno-deprecated-implementations",
+  ]
+}
+
+# The C core does not depend on Chromium. SQLite stores the history, the
+# bookmarks, the tabs and the site choices.
+source_set("core") {
+  sources = [
+    "core/yk_blocklist.c",
+    "core/yk_blocklist.h",
+    "core/yk_filter.c",
+    "core/yk_filter.h",
+    "core/yk_icon_environment.c",
+    "core/yk_icon_environment.h",
+    "core/yk_performance.h",
+    "core/yk_release.c",
+    "core/yk_release.h",
+    "core/yk_callback.h",
+    "core/yk_store.c",
+    "core/yk_store.h",
+    "core/yk_types.c",
+    "core/yk_types.h",
+    "core/yk_url.c",
+    "core/yk_url.h",
+  ]
+  cflags = [ "-std=c99", "-Wall", "-Wextra" ]
+  configs += [ ":yoko_legacy" ]
+  libs = [ "sqlite3" ]
+}
+
+# The shims for what iOS 5 lacks. The sources are a source set, not an
+# archive, because constructors and Objective-C categories have no ordinary
+# symbol reference that would pull an object member out of an archive.
+source_set("compat") {
+  sources = [
+    "compat/collections.m",
+    "compat/compat.h",
+    "compat/compiler.c",
+    "compat/corefoundation.c",
+    "compat/foundation_ui.m",
+    "compat/frameworks.m",
+    "compat/iosurface.c",
+    "compat/libsystem.c",
+    "compat/tlv_atexit.c",
+    "compat/uikit.m",
+  ]
+  configs += [ ":yoko_legacy" ]
+  configs -= [ "//build/config/compiler:enable_arc" ]
+  cflags = [
+    "-U_FORTIFY_SOURCE",
+    "-fno-builtin",
+  ]
+  frameworks = [
+    "CoreFoundation.framework",
+    "CoreGraphics.framework",
+    "CoreText.framework",
+    "Foundation.framework",
+    "Security.framework",
+    "UIKit.framework",
+  ]
+}
+
+_engine_deps = [
+  "//base",
+  "//content/public/app",
+  "//content/public/browser",
+  "//content/public/common",
+  "//content/public/renderer",
+  "//content/shell:content_shell_app",
+  "//content/shell:content_shell_lib",
+  "//net",
+  "//services/device/public/mojom",
+  "//services/network/public/cpp",
+  "//services/network/public/mojom",
+  "//third_party/blink/public:blink",
+  "//third_party/blink/public/common",
+  "//ui/base",
+  "//ui/display",
+  "//ui/gfx",
+  "//ui/gfx/geometry",
+  "//url",
+  "//components/client_hints/browser",
+  "//components/client_hints/browser:in_memory",
+  "//components/embedder_support",
+  "//components/subresource_filter/core/common",
+]
+
+# warm the same objects the app links without compiling the UIKit shell
+group("engine") {
+  testonly = true
+  deps = _engine_deps + [
+    "//content/shell:pak",
+    "//third_party/icu:icudata",
+  ]
+}
+
+# The interface and the content layer's glue. The final executable links this
+# source set together with content_shell, so a symbol the patched content
+# shell asks for is found there.
+source_set("shell") {
+  sources = [
+    "shell/yk_ad_block.cc",
+    "shell/yk_ad_block.h",
+    "shell/yk_app_icon.h",
+    "shell/yk_app_icon.m",
+    "shell/yk_application.mm",
+    "shell/yk_blink_time.h",
+    "shell/yk_browser.h",
+    "shell/yk_browser.mm",
+    "shell/yk_browser_parts.h",
+    "shell/yk_error_page.h",
+    "shell/yk_error_page.mm",
+    "shell/yk_icons.h",
+    "shell/yk_icons.mm",
+    "shell/yk_identity.cc",
+    "shell/yk_identity.h",
+    "shell/yk_debug_overlay.h",
+    "shell/yk_debug_overlay.mm",
+    "shell/yk_downloads.h",
+    "shell/yk_downloads.mm",
+    "shell/yk_lists.mm",
+    "shell/yk_memory_budget.h",
+    "shell/yk_memory_report.h",
+    "shell/yk_memory_report.mm",
+    "shell/yk_menu.mm",
+    "shell/yk_platform_delegate.mm",
+    "shell/yk_settings.mm",
+    "shell/yk_sign_in.h",
+    "shell/yk_sign_in.mm",
+    "shell/yk_update.h",
+    "shell/yk_update.mm",
+    "shell/yk_site_settings.h",
+    "shell/yk_site_settings.mm",
+    "shell/yk_store.h",
+    "shell/yk_store.mm",
+    "shell/yk_strings.h",
+    "shell/yk_strings.mm",
+    "shell/yk_tab_grid.mm",
+    "shell/yk_theme.h",
+    "shell/yk_theme.mm",
+    "shell/yk_ui_internal.h",
+    "shell/yk_ui_internal.mm",
+    "shell/yk_web_contents_view_delegate.mm",
+  ]
+  defines = [
+    "CONTENT_SHELL_VERSION=\"150.0.7871.222\"",
+  ]
+  configs += [ ":yoko_legacy" ]
+  configs -= [ "//build/config/compiler:enable_arc" ]
+  frameworks = [
+    "CoreFoundation.framework",
+    "CoreGraphics.framework",
+    "CoreText.framework",
+    "Foundation.framework",
+    "QuartzCore.framework",
+    "Security.framework",
+    "UIKit.framework",
+  ]
+  deps = _engine_deps + [
+    "//third_party/boringssl",
+    ":compat",
+    ":core",
+  ]
+  testonly = true
+}
+
+executable("yoko") {
+  sources = [
+    "//content/shell/app/shell_main.cc",
+    "shell/yk_main.cc",
+  ]
+  output_name = "Yoko"
+  testonly = true
+  deps = [
+    ":compat",
+    ":core",
+    ":shell",
+    "//content/public/app",
+    "//content/public/common",
+    "//content/shell:content_shell_app",
+    "//content/shell:content_shell_lib",
+    "//content/shell:pak",
+    "//third_party/icu:icudata",
+  ]
+  ldflags = []
+  if (current_cpu == "arm") {
+    # the 5.1 SDK omits these exports, so dyld would require them in the flat namespace
+    inputs = [
+      "compat/AVFoundation.tbd",
+      "compat/CoreBluetooth.tbd",
+      "compat/CoreTelephony.tbd",
+      "compat/QuartzCore.tbd",
+      "compat/UIKit.tbd",
+    ]
+    foreach(stub, inputs) {
+      ldflags += [ "-Wl,-weak_library," + rebase_path(stub, root_build_dir) ]
+    }
+  }
+  if (yoko_order_file != "") {
+    ldflags += [ "-Wl,-order_file," + yoko_order_file ]
+  }
+}

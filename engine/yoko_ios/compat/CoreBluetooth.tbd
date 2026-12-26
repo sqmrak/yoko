@@ -1,0 +1,9 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _CBAdvertisementDataOverflowServiceUUIDsKey,
+               _OBJC_CLASS_$_CBPeripheralManager ]
+...

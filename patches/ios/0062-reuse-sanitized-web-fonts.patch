@@ -1,0 +1,71 @@
+diff --git a/third_party/blink/renderer/platform/fonts/web_font_decoder.cc b/third_party/blink/renderer/platform/fonts/web_font_decoder.cc
+--- a/third_party/blink/renderer/platform/fonts/web_font_decoder.cc
++++ b/third_party/blink/renderer/platform/fonts/web_font_decoder.cc
+@@ -32,6 +32,11 @@
+ 
+ #include <hb.h>
+ #include <stdarg.h>
++#include <array>
++#include <cstring>
++
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
+ 
+ #include "base/compiler_specific.h"
+ #include "base/numerics/safe_conversions.h"
+@@ -201,13 +206,38 @@
+     return nullptr;
+   }
+ 
++  SegmentedBuffer::DeprecatedFlatData flattened_buffer(buffer);
++#if BUILDFLAG(IS_IOS)
++  struct Face {
++    sk_sp<SkData> source;
++    sk_sp<SkTypeface> typeface;
++    size_t decoded_size;
++  };
++  struct Cache {
++    base::Lock lock;
++    std::array<Face, 4> faces{};
++    size_t next = 0;
++  };
++  static base::NoDestructor<Cache> cache;
++  const bool cacheable = buffer->size() > 0 && buffer->size() <= 128 * 1024;
++  if (cacheable) {
++    base::AutoLock hold(cache->lock);
++    for (const auto& face : cache->faces) {
++      if (face.source && face.source->size() == buffer->size() &&
++          !memcmp(face.source->data(), flattened_buffer.data(), buffer->size())) {
++        decoded_size_ = face.decoded_size;
++        return face.typeface;
++      }
++    }
++  }
++#endif
++
+   // Most web fonts are compressed, so the result can be much larger than
+   // the original.
+   std::unique_ptr<ots::ExpandingMemoryStream> output =
+       std::make_unique<ots::ExpandingMemoryStream>(buffer->size(),
+                                                    kMaxDecompressedSize);
+   BlinkOTSContext ots_context;
+-  SegmentedBuffer::DeprecatedFlatData flattened_buffer(buffer);
+ 
+   TRACE_EVENT_BEGIN0("blink", "DecodeFont");
+   bool ok = ots_context.Process(
+@@ -236,6 +266,15 @@
+     return nullptr;
+   }
+ 
++#if BUILDFLAG(IS_IOS)
++  if (cacheable && decoded_length <= 512 * 1024) {
++    Face face{SkData::MakeWithCopy(flattened_buffer.data(), buffer->size()),
++              new_typeface, decoded_length};
++    base::AutoLock hold(cache->lock);
++    std::swap(face, cache->faces[cache->next]);
++    cache->next = (cache->next + 1) % cache->faces.size();
++  }
++#endif
+   decoded_size_ = decoded_length;
+ 
+   return new_typeface;

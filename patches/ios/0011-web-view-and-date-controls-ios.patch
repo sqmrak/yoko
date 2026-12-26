@@ -1,0 +1,335 @@
+diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
+--- a/components/input/web_input_event_builders_ios.mm
++++ b/components/input/web_input_event_builders_ios.mm
+@@ -319,7 +319,12 @@
+     UIEvent* event,
+     UIView* view,
+     const std::optional<gfx::Vector2dF>& view_offset) {
+-  blink::WebTouchEvent result(type, ModifiersFromEvent(event.modifierFlags),
++  UIKeyModifierFlags flags = 0;
++  // UIEvent.modifierFlags is iOS 13.4's.
++  if (@available(iOS 13.4, *)) {
++    flags = event.modifierFlags;
++  }
++  blink::WebTouchEvent result(type, ModifiersFromEvent(flags),
+                               ui::EventTimeStampFromSeconds([event timestamp]));
+   // TODO(dtapuska): Enable
+   //   ui::ComputeEventLatencyOS(event);
+diff --git a/components/viz/common/frame_sinks/external_begin_frame_source_ios.mm b/components/viz/common/frame_sinks/external_begin_frame_source_ios.mm
+--- a/components/viz/common/frame_sinks/external_begin_frame_source_ios.mm
++++ b/components/viz/common/frame_sinks/external_begin_frame_source_ios.mm
+@@ -8,6 +8,7 @@
+ #import <QuartzCore/QuartzCore.h>
+ 
+ #include <algorithm>
++#include <cmath>
+ 
+ #include "base/apple/mach_logging.h"
+ #include "base/logging.h"
+@@ -149,10 +150,11 @@
+                                          .preferred = _preferredRefreshRate}];
+     } else if (@available(iOS 10, *)) {
+       [_displayLink setPreferredFramesPerSecond:_preferredRefreshRate];
++    } else {
++      // Before iOS 10 the rate is the screen's 60 Hz divided by an interval.
++      _displayLink.frameInterval =
++          std::max<NSInteger>(1, std::lround(60 / _preferredRefreshRate));
+     }
+-
+-    // _displayLink.frameInterval is used on iOS 3-10. However, these are pretty
+-    // old iOS versions, which we are not targeting.
+   }
+ }
+ 
+@@ -169,9 +171,17 @@
+                base::TimeTicks::FromMachAbsoluteTime(
+                    GetMachTimeFromSeconds(displayLink.timestamp)));
+ 
+-  // Get the next vsync time.
++  // iOS 5 through 9 expose the current timestamp and frame interval
++  // but do not implement targetTimestamp
++  CFTimeInterval target;
++  if ([displayLink respondsToSelector:@selector(targetTimestamp)]) {
++    target = displayLink.targetTimestamp;
++  } else {
++    target = displayLink.timestamp +
++             displayLink.duration * displayLink.frameInterval;
++  }
+   const base::TimeTicks next_vsync_time = base::TimeTicks::FromMachAbsoluteTime(
+-      GetMachTimeFromSeconds(displayLink.targetTimestamp));
++      GetMachTimeFromSeconds(target));
+ 
+   // An error happened. Skip.
+   if (vsync_time.is_null() || next_vsync_time.is_null()) {
+diff --git a/content/browser/date_time_chooser/ios/date_time_chooser_coordinator.mm b/content/browser/date_time_chooser/ios/date_time_chooser_coordinator.mm
+--- a/content/browser/date_time_chooser/ios/date_time_chooser_coordinator.mm
++++ b/content/browser/date_time_chooser/ios/date_time_chooser_coordinator.mm
+@@ -32,15 +32,26 @@
+       initWithConfigs:std::move(configs)];
+   _dateTimeChooserController.delegate = _dateTimeChooserMediator;
+   _dateTimeChooserController.view.backgroundColor = [UIColor whiteColor];
+-  _dateTimeChooserController.modalInPresentation = true;
+-  _dateTimeChooserController.modalPresentationStyle =
+-      UIModalPresentationPopover;
+-  _dateTimeChooserController.popoverPresentationController.delegate =
+-      _dateTimeChooserController;
+-  _dateTimeChooserController.popoverPresentationController.sourceView =
+-      baseViewController.view;
+-  _dateTimeChooserController.popoverPresentationController.sourceRect =
+-      baseViewController.view.bounds;
++  if (@available(iOS 13, *)) {
++    _dateTimeChooserController.modalInPresentation = true;
++  }
++  // Popovers came in iOS 8 with popoverPresentationController.
++  if ([_dateTimeChooserController
++          respondsToSelector:@selector(popoverPresentationController)]) {
++    _dateTimeChooserController.modalPresentationStyle =
++        UIModalPresentationPopover;
++    _dateTimeChooserController.popoverPresentationController.delegate =
++        _dateTimeChooserController;
++    _dateTimeChooserController.popoverPresentationController.sourceView =
++        baseViewController.view;
++    _dateTimeChooserController.popoverPresentationController.sourceRect =
++        baseViewController.view.bounds;
++  } else if ([UIDevice currentDevice].userInterfaceIdiom ==
++             UIUserInterfaceIdiomPad) {
++    // iOS 5 to 7: a form sheet on iPad, the full screen on iPhone.
++    _dateTimeChooserController.modalPresentationStyle =
++        UIModalPresentationFormSheet;
++  }
+ 
+   [baseViewController presentViewController:_dateTimeChooserController
+                                    animated:true
+diff --git a/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm b/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm
+--- a/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm
++++ b/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm
+@@ -19,6 +19,9 @@
+ @property(nonatomic, assign) NSInteger initTime;
+ // Updated with the selected date in the date picker
+ @property(nonatomic, strong) NSDate* selectedDate;
++// UIStackView is iOS 9's; the picker and toolbar fall back to frames.
++@property(nonatomic, strong) UIDatePicker* framedPicker;
++@property(nonatomic, strong) UIToolbar* framedToolbar;
+ @end
+ 
+ @implementation DateTimeChooserViewController
+@@ -59,7 +62,11 @@
+       break;
+     case ui::TextInputType::TEXT_INPUT_TYPE_MONTH:
+       initValue = GetDateFromNumberOfMonths(self.initTime);
+-      mode = UIDatePickerModeYearAndMonth;
++      if (@available(iOS 17.4, *)) {
++        mode = UIDatePickerModeYearAndMonth;
++      } else {
++        mode = UIDatePickerModeDate;
++      }
+       style = UIDatePickerStyleWheels;
+       break;
+     case ui::TextInputType::TEXT_INPUT_TYPE_WEEK:
+@@ -76,7 +83,9 @@
+ 
+   datePicker.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+   datePicker.datePickerMode = mode;
+-  datePicker.preferredDatePickerStyle = style;
++  if (@available(iOS 13.4, *)) {
++    datePicker.preferredDatePickerStyle = style;
++  }
+ 
+   [datePicker setDate:initValue animated:FALSE];
+   [datePicker addTarget:self
+@@ -142,6 +151,16 @@
+   // Add the UIBarButtonItem to the UIToolbar
+   [toolbar setItems:@[ cancelButton, flexibleSpace, doneButton ]];
+ 
++  if (!NSClassFromString(@"UIStackView")) {
++    [self.framedPicker removeFromSuperview];
++    [self.framedToolbar removeFromSuperview];
++    self.framedPicker = datePicker;
++    self.framedToolbar = toolbar;
++    [self.view addSubview:datePicker];
++    [self.view addSubview:toolbar];
++    return;
++  }
++
+   // Vertical stack view that holds UIDatePicker and buttons.
+   UIStackView* verticalStack =
+       [[UIStackView alloc] initWithArrangedSubviews:@[ datePicker, toolbar ]];
+@@ -159,4 +178,21 @@
+                                       CGRectGetHeight(toolbar.bounds))];
+ }
+ 
++
++- (void)viewDidLayoutSubviews {
++  [super viewDidLayoutSubviews];
++  if (!self.framedPicker) {
++    return;
++  }
++  CGFloat top = 0;
++  if ([self respondsToSelector:@selector(topLayoutGuide)]) {
++    top = self.topLayoutGuide.length;
++  }
++  CGFloat width = CGRectGetWidth(self.view.bounds);
++  self.framedPicker.frame =
++      CGRectMake(0, top, width, CGRectGetHeight(self.framedPicker.frame));
++  self.framedToolbar.frame =
++      CGRectMake(0, CGRectGetMaxY(self.framedPicker.frame), width,
++                 kToolBarHeight);
++}
+ @end
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -4,6 +4,8 @@
+ 
+ #include "content/browser/renderer_host/render_widget_host_view_ios_uiview.h"
+ 
++#import <objc/runtime.h>
++
+ #include "base/apple/foundation_util.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "components/input/native_web_keyboard_event.h"
+@@ -128,8 +130,12 @@
+   if (self) {
+     _view = view;
+     _extendedTextInputTraits = [[IOSExtendedTextInputTraits alloc] init];
+-    text_interaction_ = [[BETextInteraction alloc] init];
+-    [self addInteraction:text_interaction_];
++    // BrowserEngineKit's interaction is iOS 17.4's; text input before that
++    // arrives through this view's UITextInput conformance.
++    if (@available(iOS 17.4, *)) {
++      text_interaction_ = [[BETextInteraction alloc] init];
++      [self addInteraction:text_interaction_];
++    }
+     self.multipleTouchEnabled = YES;
+     self.autoresizingMask =
+         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+@@ -153,27 +159,48 @@
+   _view->SetActive(true);
+ }
+ 
++// The keyboard accessory accompanies only an editable field. UIKit shows it
++// whenever the page's view is first responder, which it is with or without an
++// editable field, so the toolbar would cover the bottom of the screen while
++// the keyboard is hidden.
+ - (UIView*)inputAccessoryView {
+-  return _inputAccessoryContainerView;
++  return _isEditable ? _inputAccessoryContainerView : nil;
++}
++
++// SF Symbols are iOS 13's; older systems use text buttons.
++- (UIBarButtonItem*)accessoryButtonWithSymbol:(NSString*)symbol
++                                        title:(NSString*)title
++                                       action:(SEL)action {
++  if (@available(iOS 13, *)) {
++    return [[UIBarButtonItem alloc]
++        initWithImage:[UIImage systemImageNamed:symbol]
++                style:UIBarButtonItemStylePlain
++               target:self
++               action:action];
++  }
++  return [[UIBarButtonItem alloc] initWithTitle:title
++                                          style:UIBarButtonItemStyleBordered
++                                         target:self
++                                         action:action];
+ }
+ 
+ - (void)initializeInputAccessory {
+-  _previousAccessoryButton = [[UIBarButtonItem alloc]
+-      initWithImage:[UIImage systemImageNamed:kPreviousAccessoryImageName]
+-              style:UIBarButtonItemStylePlain
+-             target:self
+-             action:@selector(handlePreviousAccessoryAction)];
++  _previousAccessoryButton =
++      [self accessoryButtonWithSymbol:kPreviousAccessoryImageName
++                                 title:@"\u2039"
++                                action:@selector(handlePreviousAccessoryAction)];
+   _previousAccessoryButton.accessibilityLabel =
+       l10n_util::GetNSString(IDS_ACCNAME_PREVIOUS);
+-  _nextAccessoryButton = [[UIBarButtonItem alloc]
+-      initWithImage:[UIImage systemImageNamed:kNextAccessoryImageName]
+-              style:UIBarButtonItemStylePlain
+-             target:self
+-             action:@selector(handleNextAccessoryAction)];
++  _nextAccessoryButton =
++      [self accessoryButtonWithSymbol:kNextAccessoryImageName
++                                 title:@"\u203A"
++                                action:@selector(handleNextAccessoryAction)];
+   _nextAccessoryButton.accessibilityLabel =
+       l10n_util::GetNSString(IDS_ACCNAME_NEXT);
+ 
+-  if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
++  // The iPad's shortcut bar is iOS 9's; the toolbar serves older iPads.
++  if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
++      [self respondsToSelector:@selector(inputAssistantItem)]) {
+     UIBarButtonItemGroup* navigationGroup =
+         [[UIBarButtonItemGroup alloc] initWithBarButtonItems:@[
+           _previousAccessoryButton, _nextAccessoryButton
+@@ -199,11 +226,10 @@
+       initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
+                            target:nil
+                            action:nil];
+-  UIBarButtonItem* doneButton = [[UIBarButtonItem alloc]
+-      initWithImage:[UIImage systemImageNamed:kDoneAccessoryImageName]
+-              style:UIBarButtonItemStylePlain
+-             target:self
+-             action:@selector(hideKeyboard)];
++  UIBarButtonItem* doneButton =
++      [self accessoryButtonWithSymbol:kDoneAccessoryImageName
++                                 title:@"Done"
++                                action:@selector(hideKeyboard)];
+   doneButton.accessibilityLabel = l10n_util::GetNSString(IDS_DONE);
+ 
+   toolbar.items = @[
+@@ -323,15 +349,13 @@
+   NSDictionary* userInfo = notification.userInfo;
+   CGRect keyboardFrame = [userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+ 
+-  id<UICoordinateSpace> fromCoordinateSpace =
+-      ((UIScreen*)notification.object).coordinateSpace;
+-
+-  CGRect keyboardFrameInWindow =
+-      [fromCoordinateSpace convertRect:keyboardFrame
+-                     toCoordinateSpace:window.coordinateSpace];
+-
++  // The notification's screen coordinate space and the window's are newer
++  // than the systems this runs on, and an old-SDK window stays in portrait
++  // coordinates. Measure in the root view, which follows the interface.
++  UIView* root = window.rootViewController.view ?: self;
++  CGRect keyboardFrameInRoot = [root convertRect:keyboardFrame fromView:nil];
+   CGFloat visibleHeight =
+-      CGRectIntersection(keyboardFrameInWindow, window.bounds).size.height;
++      CGRectIntersection(keyboardFrameInRoot, root.bounds).size.height;
+   CGFloat accessoryHeight = _inputAccessoryContainerView.frame.size.height;
+   _keyboardHeight = std::max(visibleHeight - accessoryHeight, 0.0);
+   _view->OnKeyboardVisibilityChanged();
+@@ -345,7 +369,19 @@
+   [view addSubview:self];
+   view.scrollEnabled = NO;
+   // Remove all existing gestureRecognizers since the header might be reused.
+-  for (UIGestureRecognizer* recognizer in view.gestureRecognizers) {
++  // iOS 5's scroll view holds its pan recognizer without retaining it; keep
++  // the removed ones with the view so a later scrollEnabled does not touch a
++  // freed object when this view does not own the scroll view.
++  static char kDetachedRecognizersKey;
++  NSArray* detached = [view.gestureRecognizers copy];
++  if (detached.count) {
++    NSArray* kept = objc_getAssociatedObject(view, &kDetachedRecognizersKey);
++    objc_setAssociatedObject(
++        view, &kDetachedRecognizersKey,
++        kept ? [kept arrayByAddingObjectsFromArray:detached] : detached,
++        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++  }
++  for (UIGestureRecognizer* recognizer in detached) {
+     [view removeGestureRecognizer:recognizer];
+   }
+   [view addObserver:self
+@@ -364,6 +400,9 @@
+   }
+ 
+   _isEditable = isEditable;
++  if (self.isFirstResponder) {
++    [self reloadInputViews];
++  }
+   return YES;
+ }
+ 

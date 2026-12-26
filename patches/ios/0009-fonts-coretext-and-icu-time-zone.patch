@@ -1,0 +1,136 @@
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -2469,6 +2469,15 @@
+     sources += [ "time/time_exploded_posix.cc" ]
+   }
+ 
++  # 32-bit iOS has a 32-bit time_t; ICU supplies the calendar conversion.
++  if (is_ios && current_cpu == "arm") {
++    sources += [ "time/time_exploded_icu.cc" ]
++    deps += [
++      "//third_party/icu:icui18n",
++      "//third_party/icu:icuuc",
++    ]
++  }
++
+   if ((is_posix && !is_apple && !is_android) || is_fuchsia) {
+     sources += [
+       "profiler/core_unwinders_posix.cc",
+diff --git a/third_party/icu/source/common/putil.cpp b/third_party/icu/source/common/putil.cpp
+--- a/third_party/icu/source/common/putil.cpp
++++ b/third_party/icu/source/common/putil.cpp
+@@ -682,7 +682,7 @@
+ extern U_IMPORT char *U_TZNAME[];
+ #endif
+ 
+-#if !UCONFIG_NO_FILE_IO && ((U_PLATFORM_IS_DARWIN_BASED && (U_PLATFORM != U_PF_IPHONE || defined(U_TIMEZONE))) || U_PLATFORM_IS_LINUX_BASED || U_PLATFORM == U_PF_BSD || U_PLATFORM == U_PF_SOLARIS)
++#if !UCONFIG_NO_FILE_IO && (U_PLATFORM_IS_DARWIN_BASED || U_PLATFORM_IS_LINUX_BASED || U_PLATFORM == U_PF_BSD || U_PLATFORM == U_PF_SOLARIS)
+ /* These platforms are likely to use Olson timezone IDs. */
+ /* common targets of the symbolic link at TZDEFAULT are:
+  * "/usr/share/zoneinfo/<olsonID>" default, older Linux distros, macOS to 10.12
+@@ -695,7 +695,12 @@
+  */
+ 
+ #define CHECK_LOCALTIME_LINK 1
+-#if U_PLATFORM_IS_DARWIN_BASED
++#if U_PLATFORM == U_PF_IPHONE
++/* iOS keeps the zone name in this file, not through /etc/localtime, and its
++   SDK has no tzfile.h. Without the name ICU knows only an abbreviation. */
++#define TZDEFAULT       "/var/db/timezone/localtime"
++#define TZZONEINFO      "/usr/share/zoneinfo/"
++#elif U_PLATFORM_IS_DARWIN_BASED
+ #include <tzfile.h>
+ #define TZZONEINFO      (TZDIR "/")
+ #elif U_PLATFORM == U_PF_SOLARIS
+@@ -707,7 +712,7 @@
+ #define TZZONEINFO      "/usr/share/zoneinfo/"
+ #endif
+ #define TZZONEINFOTAIL  "/zoneinfo/"
+-#if U_HAVE_DIRENT_H
++#if U_HAVE_DIRENT_H && U_PLATFORM != U_PF_IPHONE
+ #define TZFILE_SKIP     "posixrules" /* tz file to skip when searching. */
+ /* Some Linux distributions have 'localtime' in /usr/share/zoneinfo
+    symlinked to /etc/localtime, which makes searchForTZFile return
+diff --git a/third_party/icu/source/i18n/timezone.cpp b/third_party/icu/source/i18n/timezone.cpp
+--- a/third_party/icu/source/i18n/timezone.cpp
++++ b/third_party/icu/source/i18n/timezone.cpp
+@@ -39,6 +39,9 @@
+ 
+ #include "utypeinfo.h"  // for 'typeid' to work
+ 
++#include <stdio.h>
++#include <time.h>
++
+ #include "unicode/utypes.h"
+ #include "unicode/ustring.h"
+ #include "uassert.h"
+@@ -506,6 +509,37 @@
+         hostZone = nullptr;
+     }
+ 
++#if U_PLATFORM == U_PF_IPHONE
++    // A zone rule can be stale on an old system while the clock, which the
++    // user reads, follows the current offset. Trust the current offset over
++    // the stale rule and name the fixed zone from it when it is whole hours.
++    if (hostZone != nullptr) {
++        const time_t now = time(nullptr);
++        struct tm local;
++        int32_t raw = 0;
++        int32_t dst = 0;
++        UErrorCode status = U_ZERO_ERROR;
++        hostZone->getOffset(static_cast<UDate>(now) * U_MILLIS_PER_SECOND,
++                            false, raw, dst, status);
++        if (U_SUCCESS(status) && localtime_r(&now, &local) != nullptr) {
++            const int32_t offset =
++                static_cast<int32_t>(local.tm_gmtoff) * U_MILLIS_PER_SECOND;
++            if (raw + dst != offset) {
++                delete hostZone;
++                hostZone = nullptr;
++                rawOffset = offset;
++                if (offset % U_MILLIS_PER_HOUR == 0) {
++                    char id[20];
++                    snprintf(id, sizeof(id), "Etc/GMT%+d",
++                             static_cast<int>(-offset / U_MILLIS_PER_HOUR));
++                    hostZone = createSystemTimeZone(
++                        UnicodeString(id, -1, US_INV));
++                }
++            }
++        }
++    }
++#endif
++
+     // Construct a fixed standard zone with the host's ID
+     // and raw offset.
+     if (hostZone == nullptr && hostDetectionSucceeded) {
+diff --git a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
+--- a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
++++ b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
+@@ -725,8 +725,12 @@
+     fInitVariationAxes([this]{
+         // Prefer kCTFontVariationAxesAttribute, faster since it doesn't localize axis names.
+         SkUniqueCFRef<CTFontDescriptorRef> desc(CTFontCopyFontDescriptor(fFontRef.get()));
++        // The attribute selector is iOS 11's; its weak address is null below it.
+         SkUniqueCFRef<CFTypeRef> cf(
+-                CTFontDescriptorCopyAttribute(desc.get(), kCTFontVariationAxesAttribute));
++                &kCTFontVariationAxesAttribute
++                    ? CTFontDescriptorCopyAttribute(desc.get(),
++                                                    kCTFontVariationAxesAttribute)
++                    : nullptr);
+         CFArrayRef array;
+         if (cf && SkCFDynamicCast(cf.get(), &array, "Axes")) {
+             fVariationAxes.reset(array);
+diff --git a/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp b/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp
+--- a/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp
++++ b/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp
+@@ -307,6 +307,10 @@
+ CGColorSpaceRef SkCreateCGColorSpace(const SkColorSpace* space) {
+     // Initialize result to sRGB. We will use this as the fallback on failure.
+     CGColorSpaceRef cgSRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    if (!cgSRGB) {
++        // No named sRGB before iOS 9; the screen's own RGB is the closest.
++        cgSRGB = CGColorSpaceCreateDeviceRGB();
++    }
+ 
+     // Early-out of this is sRGB (or nullptr defaulting to sRGB).
+     if (!space || space->isSRGB()) {

@@ -1,0 +1,293 @@
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -2336,7 +2336,7 @@
+         "message_loop/message_pump_kqueue.cc",
+         "message_loop/message_pump_kqueue.h",
+       ]
+-      if (use_blink) {
++      if (use_blink && ios_use_browser_engine_kit) {
+         frameworks += [ "BrowserEngineCore.framework" ]
+       }
+     }
+diff --git a/base/logging.cc b/base/logging.cc
+--- a/base/logging.cc
++++ b/base/logging.cc
+@@ -54,6 +54,7 @@
+ #include "base/trace_event/interned_args_helper.h"
+ #include "base/trace_event/typed_macros.h"
+ #include "base/vlog.h"
++#include "build/blink_buildflags.h"
+ #include "build/build_config.h"
+ #include "third_party/abseil-cpp/absl/base/internal/raw_logging.h"
+ #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+@@ -759,7 +760,10 @@
+   if ((g_logging_destination & LOG_TO_SYSTEM_DEBUG_LOG) != 0) {
+ #if BUILDFLAG(IS_WIN)
+     OutputDebugStringA(str_newline.c_str());
+-#elif BUILDFLAG(IS_APPLE)
++#elif BUILDFLAG(IS_APPLE) && !BUILDFLAG(IOS_LEGACY_RUNTIME)
++    // iOS before 10 has no os_log; the embedder's log file is the destination
++    // there and writing to stderr is enough.
++    //
+     // In LOG_TO_SYSTEM_DEBUG_LOG mode, log messages are always written to
+     // stderr. If stderr is /dev/null, also log via os_log. If there's something
+     // weird about stderr, assume that log messages are going nowhere and log
+diff --git a/base/memory/discardable_shared_memory.cc b/base/memory/discardable_shared_memory.cc
+--- a/base/memory/discardable_shared_memory.cc
++++ b/base/memory/discardable_shared_memory.cc
+@@ -54,9 +54,15 @@
+ namespace {
+ 
+ // Use a machine-sized pointer as atomic type. It will use the Atomic32 or
+-// Atomic64 routines, depending on the architecture.
++// Atomic64 routines, depending on the architecture. On 32-bit Apple
++// platforms intptr_t is long, which the Atomic32 helpers do not accept.
++#if defined(ARCH_CPU_32_BITS)
++typedef int32_t AtomicType;
++typedef uint32_t UAtomicType;
++#else
+ typedef intptr_t AtomicType;
+ typedef uintptr_t UAtomicType;
++#endif
+ 
+ // Template specialization for timestamp serialization/deserialization. This
+ // is used to serialize timestamps using Unix time on systems where AtomicType
+diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/message_pump_kqueue.cc
+--- a/base/message_loop/message_pump_kqueue.cc
++++ b/base/message_loop/message_pump_kqueue.cc
+@@ -20,7 +20,7 @@
+ #include "base/time/time_override.h"
+ #include "build/blink_buildflags.h"
+ 
+-#if BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK)
++#if BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+ #include <BrowserEngineCore/BEkevent.h>
+ #endif
+ 
+@@ -53,16 +53,26 @@
+                       struct kevent64_s* eventlist,
+                       int nevents,
+                       unsigned int flags) {
+-#if BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK)
++#if BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+   return be_kevent64(kq, changelist, nchanges, eventlist, nevents, flags);
+ #else
+-  return kevent64(kq, changelist, nchanges, eventlist, nevents, flags, nullptr);
++  // Before iOS 7 KEVENT_FLAG_IMMEDIATE is unknown and the call waits. A zero
++  // timeout has the same effect on every kernel.
++  timespec no_wait = {};
++  return kevent64(kq, changelist, nchanges, eventlist, nevents, flags,
++                  (flags & KEVENT_FLAG_IMMEDIATE) ? &no_wait : nullptr);
+ #endif
+ }
+ 
+ int ChangeOneEvent(const ScopedFD& kqueue, kevent64_s* event) {
+   return HANDLE_EINTR(platform_kevent64(kqueue.get(), event, 1, nullptr, 0, 0));
+ }
++
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++// User event that wakes the pump where the kernel does not watch a lone Mach
++// port with EVFILT_MACHPORT (iOS before 9 reports ENOTSUP).
++constexpr uint64_t kWakeupUserEvent = 0x594b;  // 'YK'
++#endif
+ 
+ }  // namespace
+ 
+@@ -158,6 +168,17 @@
+   event.ext[1] = sizeof(wakeup_buffer_);
+ 
+   int rv = ChangeOneEvent(kqueue_, &event);
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  if (rv != 0) {
++    ports_need_sets_ = true;
++    kevent64_s user{};
++    user.ident = kWakeupUserEvent;
++    user.filter = EVFILT_USER;
++    user.flags = EV_ADD | EV_CLEAR;
++    rv = ChangeOneEvent(kqueue_, &user);
++    PLOG_IF(ERROR, rv != 0) << "kqueue user wakeup";
++  }
++#endif
+   PCHECK(rv == 0) << "kevent64";
+ }
+ 
+@@ -203,6 +224,19 @@
+ }
+ 
+ void MessagePumpKqueue::ScheduleWork() {
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  if (ports_need_sets_) {
++    kevent64_s wake{};
++    wake.ident = kWakeupUserEvent;
++    wake.filter = EVFILT_USER;
++    wake.fflags = NOTE_TRIGGER;
++    int rv = ChangeOneEvent(kqueue_, &wake);
++    if (rv != 0) {
++      PLOG(ERROR) << "kqueue user wakeup trigger";
++    }
++    return;
++  }
++#endif
+   mach_msg_empty_send_t message{};
+   message.header.msgh_size = sizeof(message);
+   message.header.msgh_bits =
+@@ -242,14 +276,46 @@
+ 
+   kevent64_s event{};
+   event.ident = port;
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  mach_port_t port_set = MACH_PORT_NULL;
++  if (ports_need_sets_) {
++    kern_return_t kr = mach_port_allocate(mach_task_self(),
++                                          MACH_PORT_RIGHT_PORT_SET, &port_set);
++    if (kr != KERN_SUCCESS) {
++      MACH_DLOG(ERROR, kr) << "mach_port_allocate port set";
++      return false;
++    }
++    kr = mach_port_move_member(mach_task_self(), port, port_set);
++    if (kr != KERN_SUCCESS) {
++      MACH_DLOG(ERROR, kr) << "mach_port_move_member";
++      mach_port_mod_refs(mach_task_self(), port_set,
++                                           MACH_PORT_RIGHT_PORT_SET, -1);
++      return false;
++    }
++    event.ident = port_set;
++  }
++#endif
+   event.filter = EVFILT_MACHPORT;
+   event.flags = EV_ADD;
+   int rv = ChangeOneEvent(kqueue_, &event);
+   if (rv < 0) {
+     DPLOG(ERROR) << "kevent64";
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++    if (port_set != MACH_PORT_NULL) {
++      mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
++      mach_port_mod_refs(mach_task_self(), port_set,
++                                           MACH_PORT_RIGHT_PORT_SET, -1);
++    }
++#endif
+     return false;
+   }
+   ++event_count_;
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  if (port_set != MACH_PORT_NULL) {
++    port_sets_[port] = port_set;
++    set_ports_[port_set] = port;
++  }
++#endif
+ 
+   controller->Init(weak_factory_.GetWeakPtr(), port, delegate);
+   port_controllers_.AddWithID(controller, port);
+@@ -357,10 +423,27 @@
+ 
+   kevent64_s event{};
+   event.ident = port;
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  mach_port_t port_set = MACH_PORT_NULL;
++  if (auto found = port_sets_.find(port); found != port_sets_.end()) {
++    port_set = found->second;
++    port_sets_.erase(found);
++    set_ports_.erase(port_set);
++    event.ident = port_set;
++  }
++#endif
+   event.filter = EVFILT_MACHPORT;
+   event.flags = EV_DELETE;
+   --event_count_;
+   int rv = ChangeOneEvent(kqueue_, &event);
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  if (port_set != MACH_PORT_NULL) {
++    // The port may already have left the set when it was destroyed.
++    mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
++    mach_port_mod_refs(mach_task_self(), port_set,
++                                           MACH_PORT_RIGHT_PORT_SET, -1);
++  }
++#endif
+   if (rv < 0) {
+     DPLOG(ERROR) << "kevent64";
+     return false;
+@@ -481,6 +564,21 @@
+     } else if (event->filter == EVFILT_MACHPORT) {
+       // WatchMachReceivePort() originally sets event->ident from a mach_port_t.
+       mach_port_t port = static_cast<mach_port_t>(event->ident);
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++      mach_port_t port_set = MACH_PORT_NULL;
++      if (ports_need_sets_) {
++        auto found = set_ports_.find(port);
++        if (found == set_ports_.end()) {
++          // Its watcher stopped while the event was pending.
++          continue;
++        }
++        port_set = port;
++        port = found->second;
++        // A port in a set cannot be received from; take it out while its
++        // watcher handles the message.
++        mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
++      }
++#endif
+       if (port == wakeup_.get()) {
+         // The wakeup event has been received, do not treat this as "doing
+         // work", this just wakes up the pump.
+@@ -496,6 +594,16 @@
+         auto scoped_do_work_item = delegate->BeginWorkItem();
+         controller->watcher()->OnMachMessageReceived(port);
+       }
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++      if (port_set != MACH_PORT_NULL && set_ports_.count(port_set)) {
++        mach_port_move_member(mach_task_self(), port, port_set);
++      } else if (port_set != MACH_PORT_NULL) {
++        // The watcher removed itself during the callback.
++      }
++    } else if (event->filter == EVFILT_USER) {
++      // The legacy wakeup; not work.
++      continue;
++#endif
+     } else if (event->filter == EVFILT_TIMER) {
+       // The wakeup timer fired.
+ #if DCHECK_IS_ON()
+diff --git a/base/message_loop/message_pump_kqueue.h b/base/message_loop/message_pump_kqueue.h
+--- a/base/message_loop/message_pump_kqueue.h
++++ b/base/message_loop/message_pump_kqueue.h
+@@ -9,6 +9,7 @@
+ #include <stdint.h>
+ #include <sys/event.h>
+ 
++#include <map>
+ #include <vector>
+ 
+ #include "base/apple/scoped_mach_port.h"
+@@ -19,6 +20,7 @@
+ #include "base/memory/weak_ptr.h"
+ #include "base/message_loop/message_pump.h"
+ #include "base/message_loop/watchable_io_message_pump_posix.h"
++#include "build/blink_buildflags.h"
+ 
+ namespace base {
+ 
+@@ -193,6 +195,14 @@
+   // is always at least |event_count_|-sized.
+   std::vector<kevent64_s> events_{event_count_};
+ 
++#if BUILDFLAG(IOS_LEGACY_RUNTIME)
++  // iOS before 9 watches Mach port sets, not individual ports. The pump then
++  // wakes on a user event and gives each watched port a set of its own.
++  bool ports_need_sets_ = false;
++  std::map<mach_port_t, mach_port_t> port_sets_;
++  std::map<mach_port_t, mach_port_t> set_ports_;
++#endif
++
+   WeakPtrFactory<MessagePumpKqueue> weak_factory_;
+ };
+ 
+diff --git a/base/process/memory_mac.mm b/base/process/memory_mac.mm
+--- a/base/process/memory_mac.mm
++++ b/base/process/memory_mac.mm
+@@ -8,6 +8,7 @@
+ 
+ #include <new>
+ 
++#include "base/logging.h"
+ #include "build/build_config.h"
+ #include "partition_alloc/buildflags.h"
+ #include "partition_alloc/shim/allocator_interception_apple.h"

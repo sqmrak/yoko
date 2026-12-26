@@ -1,0 +1,54 @@
+#!/bin/sh
+# register the app with SpringBoard; on a rootful jailbreak the bundle moves
+# from the rootless location to /Applications, which its SpringBoard reads
+
+PAYLOAD=/var/jb/Applications/Yoko.app
+
+if [ -e /var/jb/.procursus_strapped ] || [ -x /var/jb/basebin/launchctl ] || [ -x /var/jb/usr/bin/dpkg ]; then
+  JBROOT=/var/jb
+else
+  JBROOT=
+fi
+
+KILLALL=${JBROOT}/usr/bin/killall
+[ -x "$KILLALL" ] || KILLALL=/usr/bin/killall
+[ -x "$KILLALL" ] || KILLALL=/bin/killall
+[ -x "$KILLALL" ] && "$KILLALL" -9 Yoko >/dev/null 2>&1 || true
+
+if [ -z "$JBROOT" ]; then
+  APP=/Applications/Yoko.app
+  [ -d "$PAYLOAD" ] || exit 1
+  rm -rf "${APP}.yoko-new" 2>/dev/null || true
+  mv "$PAYLOAD" "${APP}.yoko-new" || exit 1
+  : > "${APP}.yoko-new/.yoko-rootful-move"
+  [ -L "$APP" ] && rm -f "$APP"
+  rm -rf "$APP" 2>/dev/null || true
+  mv "${APP}.yoko-new" "$APP" || exit 1
+  chmod 755 "$APP" "$APP/Yoko" 2>/dev/null || true
+else
+  APP=$PAYLOAD
+fi
+
+chown -R mobile:wheel "$APP" 2>/dev/null || true
+
+UICACHE=${JBROOT}/usr/bin/uicache
+[ -x "$UICACHE" ] || UICACHE=/usr/bin/uicache
+[ -x "$UICACHE" ] || exit 0
+
+INSTALL_CACHE=/var/mobile/Library/Caches/com.apple.mobile.installation.plist
+SU=/bin/su
+[ -x "$SU" ] || SU=/usr/bin/su
+
+# ios 5 and 6 rebuild the cache as mobile, newer uicache needs root
+refresh_app_cache() {
+  if [ -z "$JBROOT" ] && [ -f "$INSTALL_CACHE" ] && [ -x "$SU" ]; then
+    "$SU" - mobile -c "$UICACHE" >/dev/null 2>&1 || "$UICACHE" >/dev/null 2>&1 || true
+  else
+    "$UICACHE" >/dev/null 2>&1 || true
+  fi
+}
+
+# backgrounding avoids an ios 6 deadlock while the old process is still alive
+( refresh_app_cache ) </dev/null >/dev/null 2>&1 &
+
+exit 0

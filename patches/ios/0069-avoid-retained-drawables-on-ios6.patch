@@ -1,0 +1,16 @@
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+@@ -53,8 +53,11 @@
+ #if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
+     CAEAGLLayer* layer = static_cast<CAEAGLLayer*>(self.layer);
+     layer.opaque = YES;
++    // avoid keeping a second color buffer alive on iOS 6 SGX drivers
++    const bool retain = kCFCoreFoundationVersionNumber < kCFCoreFoundationVersionNumber_iOS_6_0 ||
++                        kCFCoreFoundationVersionNumber >= kCFCoreFoundationVersionNumber_iOS_7_0;
+     layer.drawableProperties = @{
+-      kEAGLDrawablePropertyRetainedBacking : @YES,
++      kEAGLDrawablePropertyRetainedBacking : @(retain),
+       kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
+     };
+     // A layer's drawable is one point per pixel unless told the scale.

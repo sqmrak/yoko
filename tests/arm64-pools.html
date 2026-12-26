@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Yoko arm64 pool test</title>
+<pre id="result">running</pre>
+<script>
+async function run() {
+    const buffers = [];
+    const result = document.getElementById("result");
+    try {
+        for (let i = 0; i < 80; ++i) {
+            const bytes = new Uint8Array(2 * 1024 * 1024 + 16384);
+            bytes[0] = i;
+            buffers.push(bytes);
+            if (buffers.length % 8 === 0)
+                await fetch("?count=" + buffers.length, {cache: "no-store"});
+        }
+        if (!buffers.every((bytes, i) => bytes[0] === i))
+            throw Error("buffer changed");
+        result.textContent = "pass";
+    } catch (error) {
+        result.textContent = "failed after " + buffers.length + " buffers, " + error;
+    } finally {
+        buffers.length = 0;
+    }
+    await fetch("?result=" + encodeURIComponent(result.textContent), {cache: "no-store"});
+}
+run();
+</script>

@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Yoko";
+"NSCameraUsageDescription" = "Сайт может использовать камеру для звонка с вашего разрешения.";
+"NSMicrophoneUsageDescription" = "Сайт может использовать микрофон для звонка с вашего разрешения.";
+"NSLocationWhenInUseUsageDescription" = "Сайт может запросить ваше местоположение с вашего разрешения.";
+"NSPhotoLibraryUsageDescription" = "Сайт может использовать выбранное вами фото.";

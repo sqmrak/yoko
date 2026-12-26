@@ -1,0 +1,896 @@
+diff --git a/third_party/angle/src/libANGLE/Display.cpp b/third_party/angle/src/libANGLE/Display.cpp
+--- a/third_party/angle/src/libANGLE/Display.cpp
++++ b/third_party/angle/src/libANGLE/Display.cpp
+@@ -64,6 +64,8 @@
+ #        include "libANGLE/renderer/gl/wgl/DisplayWGL.h"
+ #    elif ANGLE_ENABLE_CGL
+ #        include "libANGLE/renderer/gl/cgl/DisplayCGL.h"
++#    elif defined(ANGLE_ENABLE_EAGL)
++#        include "libANGLE/renderer/gl/eagl/DisplayEAGL.h"
+ #    elif defined(ANGLE_PLATFORM_LINUX)
+ #        include "libANGLE/renderer/gl/egl/DisplayEGL.h"
+ #        if defined(ANGLE_USE_X11)
+@@ -435,6 +437,11 @@
+             impl = new rx::DisplayCGL(state);
+             break;
+ 
++#    elif defined(ANGLE_ENABLE_EAGL)
++            // iOS has no desktop OpenGL; only the OpenGL ES branch below.
++            impl = nullptr;
++            break;
++
+ #    elif defined(ANGLE_PLATFORM_LINUX)
+ #        if defined(ANGLE_USE_GBM) || defined(ANGLE_USE_WAYLAND)
+             if (platformType == 0)
+@@ -535,6 +542,8 @@
+             }
+ #    elif defined(ANGLE_PLATFORM_ANDROID)
+             impl = new rx::DisplayAndroid(state);
++#    elif defined(ANGLE_ENABLE_EAGL)
++            impl = new rx::DisplayEAGL(state);
+ #    else
+             // No GLES support on this platform, fail display creation.
+             impl = nullptr;
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/BUILD.gn b/third_party/angle/src/libANGLE/renderer/gl/BUILD.gn
+--- a/third_party/angle/src/libANGLE/renderer/gl/BUILD.gn
++++ b/third_party/angle/src/libANGLE/renderer/gl/BUILD.gn
+@@ -28,6 +28,13 @@
+         "ANGLE_ENABLE_CGL",
+       ]
+     }
++    if (is_ios) {
++      # OpenGL ES through EAGL, for the 32-bit devices without Metal.
++      defines += [
++        "ANGLE_ENABLE_EAGL",
++        "GLES_SILENCE_DEPRECATION",
++      ]
++    }
+   }
+   if (angle_has_build && (is_linux || is_chromeos)) {
+     defines += [ "ANGLE_HAS_LIBDRM" ]
+@@ -72,6 +79,9 @@
+     if (angle_enable_cgl) {
+       frameworks += [ "OpenGL.framework" ]
+     }
++    if (is_ios) {
++      frameworks += [ "OpenGLES.framework" ]
++    }
+     if (is_mac) {
+       frameworks += [ "Cocoa.framework" ]
+     }
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h
+@@ -0,0 +1,94 @@
++//
++// Copyright 2026 The ANGLE Project Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++
++// DisplayEAGL.h: EAGL display for iOS' OpenGL ES.
++
++#ifndef LIBANGLE_RENDERER_GL_EAGL_DISPLAYEAGL_H_
++#define LIBANGLE_RENDERER_GL_EAGL_DISPLAYEAGL_H_
++
++#include <mutex>
++#include <unordered_set>
++
++#include "libANGLE/renderer/gl/DisplayGL.h"
++
++namespace rx
++{
++
++// Makes an EAGL context current and restores the previous one. Object files
++// that are compiled as C++ see the context as void *.
++class EaglContextScope : angle::NonCopyable
++{
++  public:
++    explicit EaglContextScope(void *context);
++    ~EaglContextScope();
++
++  private:
++    void *mPrevious;
++    bool mChanged;
++};
++
++// All of ANGLE's contexts share one native EAGL context. It is made current
++// on the calling thread as each entry point runs, because Core Animation and
++// the video decoder may have made another context current on that thread.
++class DisplayEAGL : public DisplayGL
++{
++  public:
++    explicit DisplayEAGL(const egl::DisplayState &state);
++    ~DisplayEAGL() override;
++
++    egl::Error initialize(egl::Display *display) override;
++    void terminate() override;
++    egl::Error prepareForCall() override;
++    egl::Error releaseThread() override;
++
++    SurfaceImpl *createWindowSurface(const egl::SurfaceState &state,
++                                     EGLNativeWindowType window,
++                                     const egl::AttributeMap &attribs) override;
++    SurfaceImpl *createPbufferSurface(const egl::SurfaceState &state,
++                                      const egl::AttributeMap &attribs) override;
++    SurfaceImpl *createPixmapSurface(const egl::SurfaceState &state,
++                                     NativePixmapType nativePixmap,
++                                     const egl::AttributeMap &attribs) override;
++
++    ContextImpl *createContext(const gl::State &state,
++                               gl::ErrorSet *errorSet,
++                               const egl::Config *configuration,
++                               const gl::Context *shareContext,
++                               const egl::AttributeMap &attribs) override;
++
++    egl::ConfigSet generateConfigs() override;
++
++    bool testDeviceLost() override;
++    egl::Error restoreLostDevice(const egl::Display *display) override;
++
++    bool isValidNativeWindow(EGLNativeWindowType window) const override;
++
++    egl::Error waitClient(const gl::Context *context) override;
++    egl::Error waitNative(const gl::Context *context, EGLint engine) override;
++
++    gl::Version getMaxSupportedESVersion() const override;
++
++    void initializeFrontendFeatures(angle::FrontendFeatures *features) const override;
++    void populateFeatureList(angle::FeatureList *features) override;
++
++    RendererGL *getRenderer() const override;
++    void *getEAGLContext() const { return mContext; }
++
++  private:
++    egl::Error makeCurrentSurfaceless(gl::Context *context) override;
++
++    void generateExtensions(egl::DisplayExtensions *outExtensions) const override;
++    void generateCaps(egl::Caps *outCaps) const override;
++
++    std::shared_ptr<RendererGL> mRenderer;
++    void *mContext = nullptr;
++    std::mutex mThreadsLock;
++    std::unordered_set<uint64_t> mThreadsWithContext;
++};
++
++}  // namespace rx
++
++#endif  // LIBANGLE_RENDERER_GL_EAGL_DISPLAYEAGL_H_
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
+new file mode 100644
+--- /dev/null
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
+@@ -0,0 +1,321 @@
++//
++// Copyright 2026 The ANGLE Project Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++
++// DisplayEAGL.mm: EAGL display for iOS' OpenGL ES.
++
++#import "libANGLE/renderer/gl/eagl/DisplayEAGL.h"
++
++#import <OpenGLES/EAGL.h>
++#import <QuartzCore/QuartzCore.h>
++#import <dlfcn.h>
++
++#include <memory>
++#include <string>
++
++#include "common/debug.h"
++#include "common/system_utils.h"
++#include "libANGLE/Display.h"
++#include "libANGLE/Error.h"
++#include "libANGLE/renderer/gl/ContextGL.h"
++#include "libANGLE/renderer/gl/RendererGL.h"
++#include "libANGLE/renderer/gl/eagl/EaglSurface.h"
++
++namespace
++{
++
++const char *kOpenGLESLibrary = "/System/Library/Frameworks/OpenGLES.framework/OpenGLES";
++
++EAGLContext *ToEAGLContext(void *context)
++{
++    return static_cast<EAGLContext *>(context);
++}
++
++}  // namespace
++
++namespace rx
++{
++
++EaglContextScope::EaglContextScope(void *context)
++    : mPrevious([[EAGLContext currentContext] retain]),
++      mChanged(ToEAGLContext(mPrevious) != ToEAGLContext(context))
++{
++    if (mChanged)
++    {
++        [EAGLContext setCurrentContext:ToEAGLContext(context)];
++    }
++}
++
++EaglContextScope::~EaglContextScope()
++{
++    if (mChanged)
++    {
++        [EAGLContext setCurrentContext:ToEAGLContext(mPrevious)];
++    }
++    [ToEAGLContext(mPrevious) release];
++}
++
++class EaglFunctionTable : public FunctionsGL
++{
++  public:
++    explicit EaglFunctionTable(void *framework) : mFramework(framework) {}
++    ~EaglFunctionTable() override { dlclose(mFramework); }
++
++  private:
++    void *loadProcAddress(const std::string &name) const override
++    {
++        return dlsym(mFramework, name.c_str());
++    }
++
++    void *mFramework;
++};
++
++DisplayEAGL::DisplayEAGL(const egl::DisplayState &state) : DisplayGL(state) {}
++
++DisplayEAGL::~DisplayEAGL() = default;
++
++egl::Error DisplayEAGL::initialize(egl::Display *display)
++{
++    // OpenGL ES 2.0 is the common API of every device this display runs on.
++    EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
++    if (context == nil)
++    {
++        return egl::Error(EGL_NOT_INITIALIZED, "No EAGL context could be created.");
++    }
++    mContext = context;
++    if (![EAGLContext setCurrentContext:context])
++    {
++        return egl::Error(EGL_NOT_INITIALIZED, "The EAGL context could not be made current.");
++    }
++    {
++        std::lock_guard<std::mutex> hold(mThreadsLock);
++        mThreadsWithContext.insert(angle::GetCurrentThreadUniqueId());
++    }
++
++    // EAGL has no getProcAddress; the framework's exported symbols are the
++    // GL entry points, extensions included.
++    void *framework = dlopen(kOpenGLESLibrary, RTLD_NOW);
++    if (framework == nullptr)
++    {
++        return egl::Error(EGL_NOT_INITIALIZED, "The OpenGLES framework could not be opened.");
++    }
++
++    auto functions = std::make_unique<EaglFunctionTable>(framework);
++    functions->initialize(display->getAttributeMap());
++    mRenderer = std::make_shared<RendererGL>(std::move(functions),
++                                             display->getAttributeMap(), this);
++
++    if (mRenderer->getMaxSupportedESVersion() < gl::Version(2, 0))
++    {
++        return egl::Error(EGL_NOT_INITIALIZED, "OpenGL ES 2.0 is not available.");
++    }
++    return DisplayGL::initialize(display);
++}
++
++void DisplayEAGL::terminate()
++{
++    DisplayGL::terminate();
++    mRenderer.reset();
++    if (mContext != nullptr)
++    {
++        if ([EAGLContext currentContext] == ToEAGLContext(mContext))
++        {
++            [EAGLContext setCurrentContext:nil];
++        }
++        [ToEAGLContext(mContext) release];
++        mContext = nullptr;
++        std::lock_guard<std::mutex> hold(mThreadsLock);
++        mThreadsWithContext.clear();
++    }
++}
++
++egl::Error DisplayEAGL::prepareForCall()
++{
++    if (mContext == nullptr)
++    {
++        return egl::Error(EGL_NOT_INITIALIZED, "The EAGL context does not exist.");
++    }
++    std::lock_guard<std::mutex> hold(mThreadsLock);
++    const uint64_t thread = angle::GetCurrentThreadUniqueId();
++    if (mThreadsWithContext.count(thread) == 0 ||
++        [EAGLContext currentContext] != ToEAGLContext(mContext))
++    {
++        if (![EAGLContext setCurrentContext:ToEAGLContext(mContext)])
++        {
++            return egl::Error(EGL_BAD_ALLOC, "The EAGL context could not be made current.");
++        }
++        mThreadsWithContext.insert(thread);
++    }
++    return egl::NoError();
++}
++
++egl::Error DisplayEAGL::releaseThread()
++{
++    ASSERT(mContext);
++    std::lock_guard<std::mutex> hold(mThreadsLock);
++    const uint64_t thread = angle::GetCurrentThreadUniqueId();
++    if (mThreadsWithContext.count(thread) != 0)
++    {
++        if (![EAGLContext setCurrentContext:nil])
++        {
++            return egl::Error(EGL_BAD_ALLOC, "The EAGL context could not be released.");
++        }
++        mThreadsWithContext.erase(thread);
++    }
++    return egl::NoError();
++}
++
++SurfaceImpl *DisplayEAGL::createWindowSurface(const egl::SurfaceState &state,
++                                              EGLNativeWindowType window,
++                                              const egl::AttributeMap &attribs)
++{
++    return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kDrawable, window, 0,
++                           0, mContext);
++}
++
++SurfaceImpl *DisplayEAGL::createPbufferSurface(const egl::SurfaceState &state,
++                                               const egl::AttributeMap &attribs)
++{
++    const EGLint width  = static_cast<EGLint>(attribs.get(EGL_WIDTH, 0));
++    const EGLint height = static_cast<EGLint>(attribs.get(EGL_HEIGHT, 0));
++    return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kOffscreen, nullptr,
++                           width, height, mContext);
++}
++
++SurfaceImpl *DisplayEAGL::createPixmapSurface(const egl::SurfaceState &state,
++                                              NativePixmapType nativePixmap,
++                                              const egl::AttributeMap &attribs)
++{
++    UNIMPLEMENTED();
++    return nullptr;
++}
++
++ContextImpl *DisplayEAGL::createContext(const gl::State &state,
++                                        gl::ErrorSet *errorSet,
++                                        const egl::Config *configuration,
++                                        const gl::Context *shareContext,
++                                        const egl::AttributeMap &attribs)
++{
++    return new ContextGL(state, errorSet, mRenderer,
++                         RobustnessVideoMemoryPurgeStatus::NOT_REQUESTED);
++}
++
++egl::ConfigSet DisplayEAGL::generateConfigs()
++{
++    egl::ConfigSet configs;
++    egl::Config config;
++
++    config.nativeVisualID   = 0;
++    config.nativeVisualType = 0;
++    config.nativeRenderable = EGL_TRUE;
++
++    // A CAEAGLLayer with kEAGLColorFormatRGBA8, and the packed depth and
++    // stencil renderbuffer the GPU supports.
++    config.redSize     = 8;
++    config.greenSize   = 8;
++    config.blueSize    = 8;
++    config.alphaSize   = 8;
++    config.depthSize   = 24;
++    config.stencilSize = 8;
++    config.colorBufferType = EGL_RGB_BUFFER;
++    config.luminanceSize = 0;
++    config.alphaMaskSize = 0;
++    config.bufferSize = 32;
++    config.transparentType = EGL_NONE;
++
++    const gl::Caps &caps = mRenderer->getNativeCaps();
++    config.maxPBufferWidth = caps.maxRenderbufferSize;
++    config.maxPBufferHeight = caps.maxRenderbufferSize;
++    config.maxPBufferPixels = caps.maxRenderbufferSize * caps.maxRenderbufferSize;
++
++    config.configCaveat = EGL_NONE;
++    config.sampleBuffers = 0;
++    config.samples = 0;
++    config.level = 0;
++    config.bindToTextureRGB = EGL_FALSE;
++    config.bindToTextureRGBA = EGL_FALSE;
++    config.bindToTextureTarget = EGL_TEXTURE_2D;
++    config.surfaceType = EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
++    config.minSwapInterval = 1;
++    config.maxSwapInterval = 1;
++    config.renderTargetFormat = GL_RGBA8;
++    config.depthStencilFormat = GL_DEPTH24_STENCIL8;
++    config.conformant = EGL_OPENGL_ES2_BIT;
++    config.renderableType = config.conformant;
++    config.matchNativePixmap = EGL_NONE;
++    config.colorComponentType = EGL_COLOR_COMPONENT_TYPE_FIXED_EXT;
++
++    configs.add(config);
++    return configs;
++}
++
++bool DisplayEAGL::testDeviceLost()
++{
++    return false;
++}
++
++egl::Error DisplayEAGL::restoreLostDevice(const egl::Display *display)
++{
++    UNIMPLEMENTED();
++    return egl::Error(EGL_BAD_DISPLAY);
++}
++
++bool DisplayEAGL::isValidNativeWindow(EGLNativeWindowType window) const
++{
++    NSObject *layer = static_cast<NSObject *>(window);
++    return [layer isKindOfClass:[CAEAGLLayer class]];
++}
++
++void DisplayEAGL::generateExtensions(egl::DisplayExtensions *outExtensions) const
++{
++    outExtensions->surfacelessContext = true;
++    outExtensions->displayTextureShareGroup = true;
++    outExtensions->displaySemaphoreShareGroup = true;
++    DisplayGL::generateExtensions(outExtensions);
++}
++
++void DisplayEAGL::generateCaps(egl::Caps *outCaps) const
++{
++    outCaps->textureNPOT = mRenderer->getNativeExtensions().textureNpotOES;
++}
++
++egl::Error DisplayEAGL::waitClient(const gl::Context *context)
++{
++    return egl::NoError();
++}
++
++egl::Error DisplayEAGL::waitNative(const gl::Context *context, EGLint engine)
++{
++    return egl::NoError();
++}
++
++gl::Version DisplayEAGL::getMaxSupportedESVersion() const
++{
++    return mRenderer->getMaxSupportedESVersion();
++}
++
++egl::Error DisplayEAGL::makeCurrentSurfaceless(gl::Context *context)
++{
++    // The one EAGL context is always current on this thread; with no drawable,
++    // all of its drawing is into framebuffer objects.
++    return egl::NoError();
++}
++
++void DisplayEAGL::initializeFrontendFeatures(angle::FrontendFeatures *features) const
++{
++    mRenderer->initializeFrontendFeatures(features);
++}
++
++void DisplayEAGL::populateFeatureList(angle::FeatureList *features)
++{
++    mRenderer->getFeatures().populateFeatureList(features);
++}
++
++RendererGL *DisplayEAGL::getRenderer() const
++{
++    return mRenderer.get();
++}
++
++}  // namespace rx
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h
+@@ -0,0 +1,84 @@
++//
++// Copyright 2026 The ANGLE Project Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++
++// EaglSurface.h: the drawable and offscreen surfaces of the EAGL display.
++
++#ifndef LIBANGLE_RENDERER_GL_EAGL_EAGLSURFACE_H_
++#define LIBANGLE_RENDERER_GL_EAGL_EAGLSURFACE_H_
++
++#include "libANGLE/renderer/gl/SurfaceGL.h"
++
++namespace rx
++{
++
++class FunctionsGL;
++class RendererGL;
++class StateManagerGL;
++
++class EaglSurface : public SurfaceGL
++{
++  public:
++    enum class Mode
++    {
++        kDrawable,
++        kOffscreen,
++    };
++
++    EaglSurface(const egl::SurfaceState &state,
++                RendererGL *renderer,
++                Mode mode,
++                EGLNativeWindowType drawable,
++                EGLint width,
++                EGLint height,
++                void *context);
++    ~EaglSurface() override;
++
++    egl::Error initialize(const egl::Display *display) override;
++    egl::Error makeCurrent(const gl::Context *context) override;
++    egl::Error swap(const gl::Context *context, SurfaceSwapFeedback *feedback) override;
++    egl::Error postSubBuffer(const gl::Context *context,
++                             EGLint x,
++                             EGLint y,
++                             EGLint width,
++                             EGLint height) override;
++    egl::Error querySurfacePointerANGLE(EGLint attribute, void **value) override;
++    egl::Error bindTexImage(const gl::Context *context,
++                            gl::Texture *texture,
++                            EGLint buffer) override;
++    egl::Error releaseTexImage(const gl::Context *context, EGLint buffer) override;
++    void setSwapInterval(const egl::Display *display, EGLint interval) override;
++
++    gl::Extents getSize() const override;
++    EGLint isPostSubBufferSupported() const override;
++    EGLint getSwapBehavior() const override;
++
++    egl::Error attachToFramebuffer(const gl::Context *context,
++                                   gl::Framebuffer *framebuffer) override;
++    egl::Error detachFromFramebuffer(const gl::Context *context,
++                                     gl::Framebuffer *framebuffer) override;
++
++  private:
++    void AllocateDrawable();
++    void AllocateRenderbuffers();
++    void ResizeDrawableIfNeeded();
++    void GetDrawableSize(GLint *width, GLint *height) const;
++
++    Mode mMode;
++    void *mDrawable;
++    void *mContext;
++    const FunctionsGL *mFunctions;
++    StateManagerGL *mStateManager;
++
++    GLuint mFramebuffer;
++    GLuint mColor;
++    GLuint mDepthStencil;
++    GLint mWidth;
++    GLint mHeight;
++};
++
++}  // namespace rx
++
++#endif  // LIBANGLE_RENDERER_GL_EAGL_EAGLSURFACE_H_
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm
+new file mode 100644
+--- /dev/null
++++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm
+@@ -0,0 +1,280 @@
++//
++// Copyright 2026 The ANGLE Project Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++
++// EaglSurface.mm: the drawable and offscreen surfaces of the EAGL display.
++
++#import "libANGLE/renderer/gl/eagl/EaglSurface.h"
++
++#import <OpenGLES/EAGL.h>
++#import <QuartzCore/QuartzCore.h>
++
++#include "common/debug.h"
++#include "libANGLE/Context.h"
++#include "libANGLE/renderer/gl/FramebufferGL.h"
++#include "libANGLE/renderer/gl/FunctionsGL.h"
++#include "libANGLE/renderer/gl/RendererGL.h"
++#include "libANGLE/renderer/gl/StateManagerGL.h"
++#include "libANGLE/renderer/gl/eagl/DisplayEAGL.h"
++#include "libANGLE/renderer/gl/renderergl_utils.h"
++
++namespace rx
++{
++
++namespace
++{
++
++EAGLContext *AsEAGL(void *context)
++{
++    return static_cast<EAGLContext *>(context);
++}
++
++CAEAGLLayer *AsLayer(void *layer)
++{
++    return static_cast<CAEAGLLayer *>(layer);
++}
++
++}  // namespace
++
++EaglSurface::EaglSurface(const egl::SurfaceState &state,
++                         RendererGL *renderer,
++                         Mode mode,
++                         EGLNativeWindowType drawable,
++                         EGLint width,
++                         EGLint height,
++                         void *context)
++    : SurfaceGL(state),
++      mMode(mode),
++      mDrawable(mode == Mode::kDrawable ? [static_cast<CAEAGLLayer *>(drawable) retain]
++                                        : nullptr),
++      mContext(context),
++      mFunctions(renderer->getFunctions()),
++      mStateManager(renderer->getStateManager()),
++      mFramebuffer(0),
++      mColor(0),
++      mDepthStencil(0),
++      mWidth(width),
++      mHeight(height)
++{}
++
++EaglSurface::~EaglSurface()
++{
++    if (mContext != nullptr)
++    {
++        EaglContextScope current(mContext);
++        if (mFramebuffer != 0)
++        {
++            mStateManager->deleteFramebuffer(mFramebuffer);
++            mFramebuffer = 0;
++        }
++        if (mColor != 0)
++        {
++            mStateManager->deleteRenderbuffer(mColor);
++            mColor = 0;
++        }
++        if (mDepthStencil != 0)
++        {
++            mStateManager->deleteRenderbuffer(mDepthStencil);
++            mDepthStencil = 0;
++        }
++    }
++    if (mDrawable != nullptr)
++    {
++        [AsLayer(mDrawable) release];
++        mDrawable = nullptr;
++    }
++}
++
++egl::Error EaglSurface::initialize(const egl::Display *display)
++{
++    EaglContextScope current(mContext);
++    mFunctions->genRenderbuffers(1, &mColor);
++    mFunctions->genRenderbuffers(1, &mDepthStencil);
++    if (mMode == Mode::kDrawable)
++    {
++        AllocateDrawable();
++    }
++    else
++    {
++        AllocateRenderbuffers();
++    }
++    return egl::NoError();
++}
++
++void EaglSurface::GetDrawableSize(GLint *width, GLint *height) const
++{
++    CAEAGLLayer *layer = AsLayer(mDrawable);
++    CGSize points = layer.bounds.size;
++    const CGFloat scale = layer.contentsScale;
++    *width = static_cast<GLint>(points.width * scale);
++    *height = static_cast<GLint>(points.height * scale);
++}
++
++void EaglSurface::AllocateDrawable()
++{
++    // The drawable owns the color renderbuffer's storage. Asking the renderer
++    // for the size afterwards gives the pixel size the layer actually has.
++    mStateManager->bindRenderbuffer(GL_RENDERBUFFER, mColor);
++    if (![AsEAGL(mContext) renderbufferStorage:GL_RENDERBUFFER
++                                  fromDrawable:AsLayer(mDrawable)])
++    {
++        WARN() << "renderbufferStorage:fromDrawable: failed";
++    }
++    mWidth = 0;
++    mHeight = 0;
++    mFunctions->getRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &mWidth);
++    mFunctions->getRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &mHeight);
++    if (mWidth > 0 && mHeight > 0)
++    {
++        mStateManager->bindRenderbuffer(GL_RENDERBUFFER, mDepthStencil);
++        mFunctions->renderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, mWidth, mHeight);
++    }
++}
++
++void EaglSurface::AllocateRenderbuffers()
++{
++    mStateManager->bindRenderbuffer(GL_RENDERBUFFER, mColor);
++    mFunctions->renderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, mWidth, mHeight);
++    mStateManager->bindRenderbuffer(GL_RENDERBUFFER, mDepthStencil);
++    mFunctions->renderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, mWidth, mHeight);
++}
++
++void EaglSurface::ResizeDrawableIfNeeded()
++{
++    if (mMode != Mode::kDrawable)
++    {
++        return;
++    }
++    GLint width = 0;
++    GLint height = 0;
++    GetDrawableSize(&width, &height);
++    if (width != mWidth || height != mHeight)
++    {
++        AllocateDrawable();
++    }
++}
++
++egl::Error EaglSurface::makeCurrent(const gl::Context *context)
++{
++    if (mMode == Mode::kDrawable)
++    {
++        EaglContextScope current(mContext);
++        ResizeDrawableIfNeeded();
++    }
++    return egl::NoError();
++}
++
++egl::Error EaglSurface::swap(const gl::Context *context, SurfaceSwapFeedback *feedback)
++{
++    if (mMode != Mode::kDrawable)
++    {
++        return egl::NoError();
++    }
++    const FunctionsGL *functions = GetFunctionsGL(context);
++    StateManagerGL *stateManager = GetStateManagerGL(context);
++    {
++        EaglContextScope current(mContext);
++        // No resolve is needed for the tile-based GPU; depth and stencil do
++        // not need to leave the tile memory.
++        if (mFramebuffer != 0 && functions->discardFramebufferEXT != nullptr)
++        {
++            stateManager->bindFramebuffer(GL_FRAMEBUFFER, mFramebuffer);
++            const GLenum attachments[] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
++            functions->discardFramebufferEXT(GL_FRAMEBUFFER, 2, attachments);
++        }
++        stateManager->bindRenderbuffer(GL_RENDERBUFFER, mColor);
++        if (![AsEAGL(mContext) presentRenderbuffer:GL_RENDERBUFFER])
++        {
++            return egl::Error(EGL_BAD_SURFACE, "presentRenderbuffer: failed");
++        }
++        ResizeDrawableIfNeeded();
++    }
++    return egl::NoError();
++}
++
++egl::Error EaglSurface::postSubBuffer(const gl::Context *context,
++                                      EGLint x,
++                                      EGLint y,
++                                      EGLint width,
++                                      EGLint height)
++{
++    UNIMPLEMENTED();
++    return egl::NoError();
++}
++
++egl::Error EaglSurface::querySurfacePointerANGLE(EGLint attribute, void **value)
++{
++    UNIMPLEMENTED();
++    return egl::NoError();
++}
++
++egl::Error EaglSurface::bindTexImage(const gl::Context *context,
++                                     gl::Texture *texture,
++                                     EGLint buffer)
++{
++    UNIMPLEMENTED();
++    return egl::NoError();
++}
++
++egl::Error EaglSurface::releaseTexImage(const gl::Context *context, EGLint buffer)
++{
++    UNIMPLEMENTED();
++    return egl::NoError();
++}
++
++void EaglSurface::setSwapInterval(const egl::Display *display, EGLint interval) {}
++
++gl::Extents EaglSurface::getSize() const
++{
++    return gl::Extents(mWidth, mHeight, 1);
++}
++
++EGLint EaglSurface::isPostSubBufferSupported() const
++{
++    return EGL_FALSE;
++}
++
++EGLint EaglSurface::getSwapBehavior() const
++{
++    return mMode == Mode::kDrawable ? EGL_BUFFER_DESTROYED : EGL_BUFFER_PRESERVED;
++}
++
++egl::Error EaglSurface::attachToFramebuffer(const gl::Context *context,
++                                            gl::Framebuffer *framebuffer)
++{
++    FramebufferGL *framebufferGL = GetImplAs<FramebufferGL>(framebuffer);
++    ASSERT(framebufferGL->getFramebufferID() == 0);
++    {
++        EaglContextScope current(mContext);
++        if (mFramebuffer == 0)
++        {
++            GLuint id = 0;
++            mFunctions->genFramebuffers(1, &id);
++            mStateManager->bindFramebuffer(GL_FRAMEBUFFER, id);
++            mFunctions->framebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                                                GL_RENDERBUFFER, mColor);
++            // OpenGL ES 2.0 has no combined attachment; both point at the
++            // packed depth and stencil renderbuffer.
++            mFunctions->framebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
++                                                GL_RENDERBUFFER, mDepthStencil);
++            mFunctions->framebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
++                                                GL_RENDERBUFFER, mDepthStencil);
++            mFramebuffer = id;
++        }
++        framebufferGL->setFramebufferID(mFramebuffer);
++    }
++    return egl::NoError();
++}
++
++egl::Error EaglSurface::detachFromFramebuffer(const gl::Context *context,
++                                              gl::Framebuffer *framebuffer)
++{
++    FramebufferGL *framebufferGL = GetImplAs<FramebufferGL>(framebuffer);
++    ASSERT(framebufferGL->getFramebufferID() == mFramebuffer);
++    framebufferGL->setFramebufferID(0);
++    return egl::NoError();
++}
++
++}  // namespace rx
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/gl_backend.gni b/third_party/angle/src/libANGLE/renderer/gl/gl_backend.gni
+--- a/third_party/angle/src/libANGLE/renderer/gl/gl_backend.gni
++++ b/third_party/angle/src/libANGLE/renderer/gl/gl_backend.gni
+@@ -160,6 +160,15 @@
+   ]
+ }
+ 
++if (is_ios) {
++  gl_backend_sources += [
++    "eagl/DisplayEAGL.h",
++    "eagl/DisplayEAGL.mm",
++    "eagl/EaglSurface.h",
++    "eagl/EaglSurface.mm",
++  ]
++}
++
+ if (angle_enable_cgl) {
+   gl_backend_sources += [
+     "cgl/ContextCGL.cpp",
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
+--- a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
+@@ -2779,7 +2779,13 @@
+ 
+     // Mali 400 series drivers fail linking shaders when passthrough shaders are enabled. Likely due
+     // to not querying correct information from varyings and uniforms.
+-    ANGLE_FEATURE_CONDITION(features, disablePassthroughShaders, IsAdreno4xx(functions));
++    // A passthrough program counts each stage's uniforms as the linked
++    // program's. With no vertex texture units (the PowerVR SGX on iOS 5 and
++    // 6), a program that samples a texture would not link.
++    ANGLE_FEATURE_CONDITION(
++        features, disablePassthroughShaders,
++        IsAdreno4xx(functions) ||
++            QuerySingleGLInt(functions, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS) == 0);
+ 
+     // IMG GL drivers crash in glClearTexImage on various format/type combinations such as packed
+     // types, LUMA and depth stencil.

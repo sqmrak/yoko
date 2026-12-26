@@ -1,0 +1,52 @@
+diff --git a/third_party/blink/renderer/platform/fonts/plain_text_painter.cc b/third_party/blink/renderer/platform/fonts/plain_text_painter.cc
+--- a/third_party/blink/renderer/platform/fonts/plain_text_painter.cc
++++ b/third_party/blink/renderer/platform/fonts/plain_text_painter.cc
+@@ -12,7 +12,6 @@
+ #include "third_party/blink/renderer/platform/fonts/plain_text_node.h"
+ #include "third_party/blink/renderer/platform/fonts/shaping/frame_shape_cache.h"
+ #include "third_party/blink/renderer/platform/fonts/shaping/shape_result_bloberizer.h"
+-#include "third_party/blink/renderer/platform/instrumentation/memory_pressure_listener.h"
+ #include "third_party/blink/renderer/platform/text/text_run.h"
+ 
+ namespace blink {
+@@ -222,7 +221,8 @@
+ const PlainTextNode& PlainTextPainter::CreateNode(const TextRun& text_run,
+                                                   const Font& font,
+                                                   bool supports_bidi) {
+-  FrameShapeCache* cache = GetCacheFor(font);
++  // long canvas strings can retain large glyph buffers on 32-bit iOS
++  FrameShapeCache* cache = text_run.length() <= 64 ? GetCacheFor(font) : nullptr;
+   if (!cache || !supports_bidi || text_run.DirectionalOverride()) {
+     // `supports_bidi` and `DirectionalOverride()` affect segmentation results.
+     // So PlainTextNode is not cached.  However we can use ShapeResults in the
+@@ -243,10 +243,15 @@
+ }
+ 
+ FrameShapeCache* PlainTextPainter::GetCacheFor(const Font& font) {
+-  if (mode_ == kShared || MemoryPressureListenerRegistry::IsLowEndDevice()) {
++  if (mode_ == kShared ||
++      memory_limit() <= base::kCriticalMemoryPressureThreshold) {
+     return nullptr;
+   }
+   FontFallbackList* key = font.EnsureFontFallbackList();
++  if (cache_map_.size() >= 2) {
++    auto entry = cache_map_.find(key);
++    return entry == cache_map_.end() ? nullptr : entry->value.Get();
++  }
+   auto result = cache_map_.insert(key, Member<FrameShapeCache>());
+   FrameShapeCache* cache;
+   if (result.is_new_entry) {
+diff --git a/third_party/blink/renderer/platform/fonts/shaping/frame_shape_cache.cc b/third_party/blink/renderer/platform/fonts/shaping/frame_shape_cache.cc
+--- a/third_party/blink/renderer/platform/fonts/shaping/frame_shape_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/shaping/frame_shape_cache.cc
+@@ -12,8 +12,8 @@
+ // Google Spreadsheet creates 320K nodes and shapes in a single frame for
+ // a sheet including 160K rows. It consumed about 700MB and was never purged.
+ // The size limit reduces memory consumption. See crbug.com/429425735.
+-constexpr wtf_size_t kMaximumNodeCacheEntries = 32768;
+-constexpr wtf_size_t kMaximumShapeCacheEntries = 32768;
++constexpr wtf_size_t kMaximumNodeCacheEntries = 96;
++constexpr wtf_size_t kMaximumShapeCacheEntries = 192;
+ 
+ FrameShapeCache::FrameShapeCache() {
+   // `80` and `180` were chosen for Speedometer3 Charts-chartjs.

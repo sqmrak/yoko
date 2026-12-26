@@ -1,0 +1,16 @@
+diff --git a/services/network/public/cpp/loading_params.cc b/services/network/public/cpp/loading_params.cc
+--- a/services/network/public/cpp/loading_params.cc
++++ b/services/network/public/cpp/loading_params.cc
+@@ -13,7 +13,12 @@
+ namespace {
+ 
+ // The default Mojo ring buffer size, used to send the content body.
++#if BUILDFLAG(IS_IOS) && defined(ARCH_CPU_32_BITS)
++// each concurrent response maps a buffer in the same armv7 address space
++constexpr uint32_t kDefaultDataPipeAllocationSize = 64 * 1024;
++#else
+ constexpr uint32_t kDefaultDataPipeAllocationSize = 512 * 1024;
++#endif
+ 
+ // The larger ring buffer size, used primarily for network::URLLoader loads.
+ // This value was optimized via Finch: see crbug.com/1041006.

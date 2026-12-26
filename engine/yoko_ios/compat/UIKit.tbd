@@ -1,0 +1,14 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/UIKit.framework/UIKit
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _OBJC_CLASS_$_UIAlertAction,
+               _OBJC_CLASS_$_UIAlertController,
+               _OBJC_CLASS_$_UIBarButtonItemGroup,
+               _OBJC_CLASS_$_UIDocumentPickerViewController,
+               _OBJC_CLASS_$_UIStackView,
+               _OBJC_CLASS_$_UITextSelectionRect,
+               _OBJC_METACLASS_$_UITextSelectionRect ]
+...

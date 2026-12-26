@@ -1,0 +1,85 @@
+#include "yk_memory_budget.h"
+
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+    unsigned superpage = 2u << 20;
+    unsigned aligned = 0x308000u + superpage - 4096u;
+    assert(2 * superpage < aligned);
+    assert(yk_mapping_reserve(superpage) >= aligned);
+    aligned = 0x708000u + superpage - 4096u;
+    assert(yk_mapping_reserve(superpage) >= aligned);
+    assert(yk_mapping_reserve(superpage) == 10u << 20);
+    assert(!yk_limit_sgx_memory(690, 793, 847.2));
+    assert(yk_limit_sgx_memory(793, 793, 847.2));
+    assert(yk_limit_sgx_memory(793.1, 793, 847.2));
+    assert(!yk_limit_sgx_memory(847.2, 793, 847.2));
+    assert(!yk_small_address_space(0));
+    assert(yk_small_address_space(504ULL << 20));
+    assert(!yk_small_address_space(768ULL << 20));
+    assert(strstr(yk_armv7_v8_flags(0, 1), "--optimize-for-size"));
+    assert(strstr(yk_armv7_v8_flags(384ULL << 20, 1), "--no-concurrent-recompilation"));
+    const char *flags = yk_armv7_v8_flags(504ULL << 20, 1);
+    assert(strstr(flags, "--no-optimize-for-size --max-semi-space-size=2"));
+    assert(strstr(flags, "--flush-baseline-code --bytecode-old-age=3"));
+    assert(strstr(flags, "--concurrent-maglev-max-threads=1"));
+    assert(strstr(flags, "--invocation-count-for-turbofan=6000"));
+    assert(strstr(flags, "--concurrent-turbofan-max-threads=1"));
+    assert(strstr(flags, "--baseline-batch-compilation-threshold=2048"));
+    assert(!strstr(flags, "--no-concurrent-recompilation"));
+    flags = yk_armv7_v8_flags(504ULL << 20, 0);
+    assert(strstr(flags, "--no-concurrent-recompilation"));
+    assert(!strstr(flags, "baseline-batch"));
+    assert(!strstr(flags, "maglev"));
+    assert(!strstr(flags, "turbofan"));
+    assert(!strstr(yk_armv7_v8_flags(768ULL << 20, 1), "max-threads"));
+    flags = yk_armv7_v8_flags(1024ULL << 20, 0);
+    assert(strstr(flags, "--no-concurrent-recompilation"));
+    assert(strstr(flags, "--no-concurrent-sparkplug"));
+    assert(!strstr(flags, "invocation-count"));
+    assert(!yk_large_heap((1536ULL << 20) - 1));
+    assert(yk_large_heap(1536ULL << 20));
+    assert(!*yk_arm64_v8_flags(0, 4));
+    assert(!*yk_arm64_v8_flags((768ULL << 20) - 1, 2));
+    assert(strstr(yk_arm64_v8_flags(768ULL << 20, 2), "max-semi-space-size=2"));
+    flags = yk_arm64_v8_flags(1536ULL << 20, 2);
+    assert(strstr(flags, "max-semi-space-size=4"));
+    assert(strstr(flags, "--concurrent-marking-max-worker-num=1"));
+    assert(strstr(flags, "--concurrent-recompilation-queue-length=3"));
+    assert(strstr(flags, "concurrent-turbofan-max-threads=1"));
+    flags = yk_arm64_v8_flags(1536ULL << 20, 4);
+    assert(!strstr(flags, "max-semi-space-size"));
+    assert(strstr(flags, "concurrent-maglev-max-threads=2"));
+    assert(yk_allow_preview(572));
+    assert(yk_allow_preview(863));
+    assert(!yk_allow_preview(864));
+    assert(!yk_allow_preview(930));
+    assert(!yk_reclaim_memory(572, 0));
+    assert(!yk_reclaim_memory(799, 0));
+    assert(yk_reclaim_memory(800, 0));
+    assert(yk_reclaim_memory(831, 0));
+    assert(yk_reclaim_memory(832, 0));
+    assert(yk_reclaim_baseline(767, 864) == 0);
+    assert(yk_reclaim_baseline(839, 864) == 839);
+    assert(!yk_reclaim_memory(864, yk_reclaim_baseline(863, 864)));
+    assert(yk_reclaim_memory(896, 895));
+    assert(yk_reclaim_baseline(932, 934) == 932);
+    assert(!yk_reclaim_memory(896, yk_reclaim_baseline(895, 896)));
+    assert(yk_reclaim_memory(896, yk_reclaim_baseline(887, 896)));
+    assert(!yk_reclaim_memory(863, 860));
+    assert(yk_reclaim_memory(864, 863));
+    assert(!yk_reclaim_memory(865, 864));
+    assert(!yk_reclaim_memory(895, 887));
+    assert(yk_reclaim_memory(896, 888));
+    assert(yk_reclaim_memory(926, 847));
+    assert(!yk_reclaim_memory(926, 926));
+    assert(!yk_reclaim_memory(855, 832));
+    assert(yk_reclaim_memory(856, 832));
+    assert(!yk_reclaim_memory(900, 910));
+    assert(yk_reclaim_memory(928, 920));
+    assert(!yk_reclaim_memory(934, 934));
+    assert(!yk_reclaim_memory(938, 934));
+    assert(yk_reclaim_memory(942, 934));
+    return 0;
+}
