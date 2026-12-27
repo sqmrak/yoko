@@ -1,0 +1,11 @@
+diff --git a/media/mojo/services/mojo_decryptor_service.cc b/media/mojo/services/mojo_decryptor_service.cc
+--- a/media/mojo/services/mojo_decryptor_service.cc
++++ b/media/mojo/services/mojo_decryptor_service.cc
+@@ -347,6 +347,7 @@
+   // Note that the audio data is sent over the mojo pipe. This could be
+   // improved to use shared memory (http://crbug.com/593896).
+   std::vector<mojom::AudioBufferPtr> audio_buffers;
++  audio_buffers.reserve(frames.size());
+   for (const auto& frame : frames)
+     audio_buffers.push_back(mojom::AudioBuffer::From(*frame));
+ 
