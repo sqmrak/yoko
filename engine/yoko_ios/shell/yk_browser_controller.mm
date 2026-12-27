@@ -489,6 +489,7 @@ private:
 
 @implementation YKTileView {
     UIImageView *_badge;
+    UIImageView *_addKey;
 }
 
 - (instancetype)initWithPage:(YKPage *)page theme:(YKTheme *)theme {
@@ -510,7 +511,10 @@ private:
     _caption.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_caption];
     self.layer.cornerRadius = 16;
-    [self applyTheme:theme];
+    if (!page) {
+        _addKey = [[[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 60, 60)] autorelease];
+        [_letter addSubview:_addKey];
+    }
     NSString *host = HostOfURL(page.url);
     NSString *title = page ? (page.title.length ? page.title : host) : YKText(@"Add site");
     _badge = [[[UIImageView alloc] initWithFrame:CGRectMake(10, 10, 40, 40)] autorelease];
@@ -519,7 +523,9 @@ private:
     _badge.contentMode = UIViewContentModeScaleAspectFit;
     _badge.layer.minificationFilter = kCAFilterTrilinear;
     [_letter addSubview:_badge];
-    _badge.image = page ? [YKTab iconForURL:page.url] : YKIcon(@"plus", theme.accent);
+    if (page)
+        _badge.image = [YKTab iconForURL:page.url];
+    [self applyTheme:theme];
     if (page)
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(iconReady:)
                                                     name:YKSiteIconReady object:nil];
@@ -543,7 +549,19 @@ private:
 
 - (void)applyTheme:(YKTheme *)theme {
     self.backgroundColor = [UIColor clearColor];
+    _letter.layer.cornerRadius = theme.isClassic ? 8 : 15;
+    _letter.layer.borderWidth = theme.isClassic ? 1 : 0;
+    _letter.layer.borderColor = theme.divider.CGColor;
     _letter.backgroundColor = theme.surfaceHigh;
+    if (!_page) {
+        _addKey.image = theme.addSiteKey;
+        _badge.image = [theme icon:@"plus" color:theme.accent];
+        _badge.contentMode = theme.isClassic ? UIViewContentModeCenter : UIViewContentModeScaleAspectFit;
+        if (theme.isClassic) {
+            _letter.layer.borderWidth = 0;
+            _letter.backgroundColor = [UIColor clearColor];
+        }
+    }
     _letter.textColor = theme.accent;
     _caption.textColor = theme.secondaryText;
 }
@@ -551,7 +569,7 @@ private:
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width;
-    _letter.frame = CGRectMake((width - 60) / 2, 4, 60, 60);
+    _letter.frame = CGRectMake(floor((width - 60) / 2), 4, 60, 60);
     _caption.frame = CGRectMake(2, 68, width - 4, 28);
 }
 
@@ -567,6 +585,35 @@ private:
 }
 
 @end
+
+static UIImage *YKClassicWordmark(void) {
+    UIImage *source = [UIImage imageNamed:@"classic-wordmark"];
+    if (!source.CGImage)
+        return nil;
+    // remove the white paper without cutting off the grey shadows
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, 600, 217, 8, 600 * 4, rgb,
+        (CGBitmapInfo)kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(rgb);
+    if (!context)
+        return source;
+    CGContextDrawImage(context, CGRectMake(0, 0, 600, 217), source.CGImage);
+    uint8_t *pixel = (uint8_t *)CGBitmapContextGetData(context);
+    for (int i = 0; i < 600 * 217; ++i, pixel += 4) {
+        int low = MIN(pixel[0], MIN(pixel[1], pixel[2]));
+        int high = MAX(pixel[0], MAX(pixel[1], pixel[2]));
+        int paper = MAX(0, low - (high - low));
+        for (int channel = 0; channel < 4; ++channel)
+            pixel[channel] -= paper;
+    }
+    CGImageRef image = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    if (!image)
+        return source;
+    UIImage *logo = [UIImage imageWithCGImage:image scale:2 orientation:UIImageOrientationUp];
+    CGImageRelease(image);
+    return logo;
+}
 
 /* the native new tab page: a mark, a search button and the pages visited
    most often */
@@ -665,12 +712,13 @@ private:
 - (void)applyTheme:(YKTheme *)theme {
     [_theme release];
     _theme = [theme retain];
-    self.backgroundColor = theme.background;
-    _search.backgroundColor = theme.surfaceHigh;
-    [_search setTitleColor:theme.secondaryText forState:UIControlStateNormal];
+    self.backgroundColor = theme.pageBackground;
+    _tileLayoutSize = CGSizeZero;
+    [self setNeedsLayout];
+    [theme styleSearchButton:_search radius:32];
     [self applySearchEngine];
-    UIImage *logo = [UIImage imageNamed:@"home-logo"];
-    if (theme.isDark && logo) {
+    UIImage *logo = theme.isClassic ? YKClassicWordmark() : [UIImage imageNamed:@"home-logo"];
+    if (!theme.isClassic && theme.isDark && logo) {
         UIGraphicsBeginImageContextWithOptions(logo.size, NO, logo.scale);
         CGRect rect = CGRectMake(0, 0, logo.size.width, logo.size.height);
         [logo drawInRect:rect];
@@ -682,7 +730,8 @@ private:
     _mark.image = logo;
     _sites.backgroundColor = [UIColor clearColor];
     for (UIButton *button in @[_aiMode, _mode]) {
-        button.backgroundColor = [theme.accent colorWithAlphaComponent:0.14];
+        [theme styleKey:button radius:23];
+        button.backgroundColor = theme.isClassic ? [UIColor clearColor] : [theme.accent colorWithAlphaComponent:0.14];
         [button setTitleColor:theme.text forState:UIControlStateNormal];
     }
     [_aiMode setImage:YKIcon(@"ai", theme.text) forState:UIControlStateNormal];
@@ -704,7 +753,7 @@ private:
     NSArray *names = [YKStore searchEngineNames];
     NSInteger index = [YKStore shared].searchEngine;
     NSString *name = index >= 0 && index < (NSInteger)names.count ? [names objectAtIndex:index] : nil;
-    UIImage *image = name ? YKLogo(name.lowercaseString) : nil;
+    UIImage *image = name ? YKProviderLogo(name.lowercaseString, _theme.isClassic) : nil;
     [_search setImage:image ?: YKIcon(@"search", _theme.secondaryText) forState:UIControlStateNormal];
     _search.accessibilityHint = name;
 }
@@ -836,7 +885,7 @@ private:
 - (void)reload {
     BOOL quiet = _browser.selectedTab.withoutHistory;
     [_mode setTitle:quiet ? YKText(@"New tab") : YKText(@"Anonymous tab") forState:UIControlStateNormal];
-    [_mode setImage:YKIcon(quiet ? @"tab-new" : @"mask", _theme.text) forState:UIControlStateNormal];
+    [_mode setImage:[_theme icon:quiet ? @"tab-new" : @"mask" color:_theme.text] forState:UIControlStateNormal];
     _mark.accessibilityLabel = quiet ? YKText(@"Anonymous tab") : @"Google";
     _empty.hidden = !quiet;
     _sites.hidden = quiet;
@@ -900,8 +949,9 @@ private:
     CGFloat y = floor(yk_home_top(landscape, height, logoHeight));
     _mark.frame = CGRectMake(margin, y, inner, logoHeight);
     y += logoHeight + 20;
-    _search.frame = CGRectMake(margin, y, inner, 64);
-    y += 76;
+    CGFloat searchHeight = _theme.isClassic ? 44 : 64;
+    _search.frame = CGRectMake(margin, y, inner, searchHeight);
+    y += searchHeight + 12;
     CGFloat half = floor((inner - 8) / 2);
     _aiMode.frame = CGRectMake(margin, y, half, 46);
     _mode.frame = CGRectMake(margin + half + 8, y, half, 46);
