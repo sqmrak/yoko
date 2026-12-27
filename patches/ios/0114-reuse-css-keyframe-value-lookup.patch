@@ -1,0 +1,15 @@
+diff --git a/third_party/blink/renderer/core/animation/css/css_keyframe_effect_model.cc b/third_party/blink/renderer/core/animation/css/css_keyframe_effect_model.cc
+--- a/third_party/blink/renderer/core/animation/css/css_keyframe_effect_model.cc
++++ b/third_party/blink/renderer/core/animation/css/css_keyframe_effect_model.cc
+@@ -57,8 +57,9 @@
+ 
+     String property_name =
+         AnimationInputHelpers::PropertyHandleToKeyframeAttribute(property);
+-    if (property_map.Contains(property_name)) {
+-      const String& value = property_map.at(property_name);
++    if (auto found = property_map.find(property_name);
++        found != property_map.end()) {
++      const String& value = found->value;
+       keyframe->SetCSSPropertyValue(property.GetCSSProperty().PropertyID(),
+                                     value, SecureContextMode::kInsecureContext,
+                                     nullptr);

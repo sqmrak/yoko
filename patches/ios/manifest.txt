@@ -111,3 +111,4 @@ b7bbd0662a269448c81dba006c8322827d2791b22ea5894a05b1fa2eb7686ffe  0108-reuse-scr
 c72d8126006ca2e64f11ff7a40b5752ae194f337bf8157976480d89d2b763988  0111-reuse-pointer-capture-lookup.patch
 076a3d09a4adf3818ec76d024657140f6f5f05b674fee7321f72e51f711ccbd1  0112-reuse-scheduled-task-queue-lookup.patch
 16f1a1e51980ccf61bd2cbf5ac03e763b9f2593ff4a8f571e990f83aec85d5e5  0113-reuse-pointer-id-lookup.patch
+2582ea29f848a97bc56932f67a07b42ed8e5873948a24f3489e9bf7e46255fe5  0114-reuse-css-keyframe-value-lookup.patch
