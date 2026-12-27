@@ -128,3 +128,4 @@ f8ac292c3644335297c9d6272efdfe5f01fbb505e5531cbd5677cf3f27b1adb8  0126-release-d
 f32a1aa5b44c14357af30765f72985ed079bcd1003bcba7e28e6933a6a394609  0131-reuse-range-start-node.patch
 f67375e75a24c5573a99caf6dc11c1655097c334fa93334922a2580ca4d176be  0132-streamline-single-box-and-widget-rects.patch
 235309e23e9790264198064ba59f5c0f567dea655ba8e877c0c37d5c71d135d2  0133-resolve-zoom-once-per-range-fragment.patch
+caee6404be678171df8ac07ff85b6b1fbec9185d135ba58fbae0fe833251348f  0134-build-client-rect-list-without-intermediate-vector.patch

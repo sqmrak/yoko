@@ -1,0 +1,94 @@
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -3437,29 +3437,30 @@
+   }
+ }
+ 
+-DOMRectList* Element::getClientRects() {
+-  Vector<gfx::RectF> rects = GetClientRectsNoAdjustment();
+-  if (rects.empty()) {
+-    return MakeGarbageCollected<DOMRectList>();
+-  }
+-  LayoutObject* element_layout_object = GetLayoutObject();
+-  DCHECK(element_layout_object);
+-  for (auto& rect : rects) {
+-    GetDocument().AdjustRectForScrollAndAbsoluteZoom(rect,
+-                                                     *element_layout_object);
+-  }
+-  return MakeGarbageCollected<DOMRectList>(rects);
+-}
+-
+-Vector<gfx::RectF> Element::GetClientRectsNoAdjustment() {
++void Element::CollectClientQuadsForScript(Vector<gfx::QuadF>& quads) {
+   // TODO(crbug.com/1499981): This should be removed once synchronized scrolling
+   // impact is understood.
+   SyncScrollAttemptHeuristic::DidAccessScrollOffset();
+   GetDocument().EnsurePaintLocationDataValidForNode(
+       this, DocumentUpdateReason::kJavaScript);
+ 
++  ClientQuads(quads);
++}
++
++DOMRectList* Element::getClientRects() {
+   Vector<gfx::QuadF> quads;
+-  ClientQuads(quads);
++  CollectClientQuadsForScript(quads);
++  if (quads.empty())
++    return MakeGarbageCollected<DOMRectList>();
++  const float zoom = GetDocument().View()
++                         ? AdjustForAbsoluteZoom::GeometryZoom(*GetLayoutObject())
++                         : 1;
++  return MakeGarbageCollected<DOMRectList>(quads, 1 / zoom);
++}
++
++Vector<gfx::RectF> Element::GetClientRectsNoAdjustment() {
++  Vector<gfx::QuadF> quads;
++  CollectClientQuadsForScript(quads);
+   if (quads.empty()) {
+     return {};
+   }
+diff --git a/third_party/blink/renderer/core/dom/element.h b/third_party/blink/renderer/core/dom/element.h
+--- a/third_party/blink/renderer/core/dom/element.h
++++ b/third_party/blink/renderer/core/dom/element.h
+@@ -2520,6 +2520,7 @@
+   void UpdateFocusgroup(const AtomicString& input);
+   void UpdateFocusgroupInShadowRootIfNeeded();
+ 
++  void CollectClientQuadsForScript(Vector<gfx::QuadF>&);
+   void ClientQuads(Vector<gfx::QuadF>& quads) const;
+ 
+   bool ChildTypeAllowed(NodeType) const final;
+diff --git a/third_party/blink/renderer/core/geometry/dom_rect_list.h b/third_party/blink/renderer/core/geometry/dom_rect_list.h
+--- a/third_party/blink/renderer/core/geometry/dom_rect_list.h
++++ b/third_party/blink/renderer/core/geometry/dom_rect_list.h
+@@ -50,7 +50,7 @@
+       list_.push_back(DOMRect::FromRectF(gfx::RectF(r)));
+   }
+ 
+-  explicit DOMRectList(const Vector<gfx::QuadF>&);
++  explicit DOMRectList(const Vector<gfx::QuadF>&, float scale = 1);
+ 
+   unsigned length() const;
+   DOMRect* item(unsigned index);
+diff --git a/third_party/blink/renderer/core/geometry/dom_rect_list.cc b/third_party/blink/renderer/core/geometry/dom_rect_list.cc
+--- a/third_party/blink/renderer/core/geometry/dom_rect_list.cc
++++ b/third_party/blink/renderer/core/geometry/dom_rect_list.cc
+@@ -30,10 +30,14 @@
+ 
+ DOMRectList::DOMRectList() = default;
+ 
+-DOMRectList::DOMRectList(const Vector<gfx::QuadF>& quads) {
++DOMRectList::DOMRectList(const Vector<gfx::QuadF>& quads, float scale) {
+   list_.ReserveInitialCapacity(quads.size());
+-  for (const auto& quad : quads)
+-    list_.push_back(DOMRect::FromRectF(quad.BoundingBox()));
++  for (const auto& quad : quads) {
++    gfx::RectF rect = quad.BoundingBox();
++    if (scale != 1)
++      rect.Scale(scale);
++    list_.push_back(DOMRect::FromRectF(rect));
++  }
+ }
+ 
+ unsigned DOMRectList::length() const {
