@@ -134,3 +134,4 @@ ae5b27c1b97f1107aadd5913cb775dfbf14c9fbbd2a6feabe12f19a885b6c7e7  0135-compact-s
 a7ab095d3b770d4acbca127415a87b5ebb5eb6e72cab9acdbd56bd3fa1e5221f  0137-route-ios84-armv7-web-fonts-through-fontations.patch
 c3f93172c050d9f4bbb36eec54e01d51edbd9bdf349b70820e1f309bd936d834  0138-use-interface-axes-for-touch-movement.patch
 3a11adf42a554c72d80626bf20a03d2cc823a2ef6ad32a618522acca45c8a0a8  0139-yield-between-webcrypto-digest-replies.patch
+4a94dad359c30ed620f1c8698dbacf08dfec3638bd8607fd2a57588c698434bc  0140-align-arm64-partition-pools.patch

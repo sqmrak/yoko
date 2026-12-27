@@ -764,6 +764,13 @@ initializes the main isolate. if the marker cannot be created, use the interpret
 exclude the IOSurface WebGPU representation and its cache when Skia builds
 without Dawn. those symbols are absent from the GPU library.
 
+### 0140-align-arm64-partition-pools
+
+on iOS 15 the two adjacent pools can fall back to 256 MiB each when mmap
+cannot fit the padding for alignment. use the Mach alignment mask for the
+arm64 pool reservation before trying mmap. keep the random first hint and
+the smaller pool sizes if the kernel cannot reserve the requested range.
+
 ## known omissions
 
 - EAGL cannot import video planes on systems without the IOSurface binding

@@ -1,0 +1,38 @@
+diff --git a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator.cc
+@@ -16,7 +16,7 @@
+ #include "partition_alloc/partition_alloc_check.h"
+ #include "partition_alloc/partition_lock.h"
+ 
+-#if PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(PA_ARCH_CPU_32_BITS)
++#if PA_BUILDFLAG(IS_IOS)
+ #include <mach/mach.h>
+ #endif
+ 
+@@ -209,13 +209,22 @@
+   uintptr_t align_base_mask = ~align_offset_mask;
+   PA_DCHECK(!address || (address & align_offset_mask) == align_offset);
+ 
+-#if PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(PA_ARCH_CPU_32_BITS)
+-  // on armv7 an aligned hole can fit the mapping but not mmap's extra padding
+-  if (!align_offset && page_tag == PageTag::kPartitionAlloc &&
++#if PA_BUILDFLAG(IS_IOS)
++  // padding a pair of 512 MiB pools can require nearly 2 GiB on iOS 15
++#if PA_BUILDFLAG(PA_ARCH_CPU_64_BITS)
++  const bool use_mask = length == align && length >= (512u << 20);
++#else
++  const bool use_mask = true;
++#endif
++  if (use_mask && !align_offset && page_tag == PageTag::kPartitionAlloc &&
+       file_descriptor_for_shared_alloc == -1 &&
+       accessibility.permissions == PageAccessibilityConfiguration::kInaccessible) {
+     const int flags = VM_FLAGS_ANYWHERE | VM_MAKE_TAG(static_cast<int>(page_tag));
+     vm_address_t hint = address;
++#if PA_BUILDFLAG(PA_ARCH_CPU_64_BITS)
++    if (!hint)
++      hint = GetRandomPageBase() & align_base_mask;
++#endif
+     for (;;) {
+       vm_address_t base = hint;
+       kern_return_t result = vm_map(mach_task_self(), &base, length,
