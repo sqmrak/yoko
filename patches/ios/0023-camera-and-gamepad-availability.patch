@@ -14,23 +14,19 @@ diff --git a/device/gamepad/game_controller_data_fetcher_mac.h b/device/gamepad/
 diff --git a/device/gamepad/game_controller_data_fetcher_mac.mm b/device/gamepad/game_controller_data_fetcher_mac.mm
 --- a/device/gamepad/game_controller_data_fetcher_mac.mm
 +++ b/device/gamepad/game_controller_data_fetcher_mac.mm
-@@ -275,6 +275,19 @@
+@@ -275,6 +275,15 @@
    [[NSNotificationCenter defaultCenter] removeObserver:handler];
  }
  
-+// The product category, haptics, and extended menu and home buttons came in
-+// iOS 13 and 14. A controller on an older system would be sent a selector it
-+// does not know; the framework itself is iOS 7's, and without it the names
-+// of its notifications are null (weak imports), which any page asking for
-+// gamepads would register with at address zero.
-+// static
++// a missing controller notification must not match unrelated events
 +bool GameControllerDataFetcherMac::IsAvailable() {
 +  if (@available(iOS 14, *)) {
-+    return true;
++    return NSClassFromString(@"GCController") && &GCControllerDidConnectNotification &&
++           &GCControllerDidDisconnectNotification && GCControllerDidConnectNotification &&
++           GCControllerDidDisconnectNotification;
 +  }
 +  return false;
 +}
-+
  GameControllerDataFetcherMac::GameControllerDataFetcherMac()
      : impl_(std::make_unique<GameControllerDataFetcherMacImpl>(this)),
        main_task_runner_(base::SingleThreadTaskRunner::GetCurrentDefault()) {}
@@ -51,18 +47,15 @@ diff --git a/device/gamepad/gamepad_platform_data_fetcher.h b/device/gamepad/gam
 diff --git a/media/base/mac/video_capture_device_avfoundation_helpers.mm b/media/base/mac/video_capture_device_avfoundation_helpers.mm
 --- a/media/base/mac/video_capture_device_avfoundation_helpers.mm
 +++ b/media/base/mac/video_capture_device_avfoundation_helpers.mm
-@@ -17,6 +17,18 @@
+@@ -17,6 +17,15 @@
  #endif  // BUILDFLAG(IS_MAC)
  
  NSArray<AVCaptureDevice*>* GetVideoCaptureDevices() {
 +#if BUILDFLAG(IS_IOS)
-+  // The discovery session and its device type names arrived in iOS 10; before
-+  // them the names are null (weak imports) and a page's media device query
-+  // would read one. The device list also asks each camera whether it is
-+  // suspended, which is iOS 14's. The shell answers getUserMedia() with
-+  // "not supported", so no camera is listed before iOS 14.
-+  if (@available(iOS 14, *)) {
-+  } else {
++  // enumeration also asks each device for isSuspended, added in iOS 14
++  if (![AVCaptureDevice instancesRespondToSelector:@selector(isSuspended)] ||
++      !NSClassFromString(@"AVCaptureDeviceDiscoverySession") ||
++      !&AVCaptureDeviceTypeBuiltInWideAngleCamera || !AVCaptureDeviceTypeBuiltInWideAngleCamera) {
 +    return @[];
 +  }
 +#endif
