@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/platform/scheduler/main_thread/agent_group_scheduler_impl.cc b/third_party/blink/renderer/platform/scheduler/main_thread/agent_group_scheduler_impl.cc
+--- a/third_party/blink/renderer/platform/scheduler/main_thread/agent_group_scheduler_impl.cc
++++ b/third_party/blink/renderer/platform/scheduler/main_thread/agent_group_scheduler_impl.cc
+@@ -109,6 +109,7 @@
+   // This code is performance sensitive so we do not wish to allocate
+   // memory, use an inline vector of 10.
+   HeapVector<Member<Agent>, 10> agents;
++  agents.reserve(agents_.size());
+   for (Agent* agent : agents_) {
+     agents.push_back(agent);
+   }
