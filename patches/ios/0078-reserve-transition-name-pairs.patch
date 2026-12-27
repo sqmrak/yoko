@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/core/view_transition/view_transition_style_tracker.cc b/third_party/blink/renderer/core/view_transition/view_transition_style_tracker.cc
+--- a/third_party/blink/renderer/core/view_transition/view_transition_style_tracker.cc
++++ b/third_party/blink/renderer/core/view_transition/view_transition_style_tracker.cc
+@@ -2174,6 +2174,7 @@
+   }
+ 
+   std::vector<std::pair<std::string, std::string>> id_to_auto_name_list;
++  id_to_auto_name_list.reserve(id_to_auto_name_map_.size());
+   for (auto& p : id_to_auto_name_map_) {
+     id_to_auto_name_list.emplace_back(p.key.Utf8(), p.value.Utf8());
+   }
