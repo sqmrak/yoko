@@ -93,6 +93,7 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 }
 
 @implementation YKScreenController {
+    UINavigationBar *_bar;
     UIButton *_back;
     UILabel *_heading;
 }
@@ -137,6 +138,12 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect area = UIEdgeInsetsInsetRect(self.view.bounds, YKSafeInsets(self.view));
+    if (self.theme.isClassic) {
+        _bar.frame = CGRectMake(area.origin.x, area.origin.y, area.size.width, 44);
+        _actionButton.frame = CGRectMake(CGRectGetMaxX(area) - 92, area.origin.y + 6, 84, 32);
+        _content.frame = CGRectMake(area.origin.x, area.origin.y + 44, area.size.width, MAX(0, area.size.height - 44));
+        return;
+    }
     CGFloat x = area.origin.x + 12;
     CGFloat y = area.origin.y + 6;
     CGFloat action = _actionButton.hidden ? 0 : MIN(112, area.size.width * 0.31);
@@ -166,19 +173,41 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 - (void)applyTheme {
     YKTheme *theme = self.theme;
     self.view.backgroundColor = theme.background;
+    if ([self respondsToSelector:@selector(setNeedsStatusBarAppearanceUpdate)])
+        [self setNeedsStatusBarAppearanceUpdate];
+    if (theme.isClassic && !_bar) {
+        _bar = [[[UINavigationBar alloc] initWithFrame:CGRectZero] autorelease];
+        _bar.translucent = NO;
+        UINavigationItem *item = [[[UINavigationItem alloc] initWithTitle:self.title] autorelease];
+        [_bar pushNavigationItem:item animated:NO];
+        [self.view insertSubview:_bar belowSubview:_actionButton];
+    }
+    _bar.hidden = !theme.isClassic;
+    _heading.hidden = _back.hidden = theme.isClassic;
+    if (theme.isClassic) {
+        _bar.barStyle = theme.isDark ? UIBarStyleBlack : UIBarStyleDefault;
+        _bar.topItem.title = self.title;
+        _bar.topItem.leftBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:YKText(@"Back")
+            style:UIBarButtonItemStyleBordered target:self action:@selector(doneTapped)] autorelease];
+        // iOS 7 dropped the shaded background from the system bar
+        BOOL custom = theme.isDark || [_bar respondsToSelector:@selector(setBarTintColor:)];
+        [_bar setBackgroundImage:custom ? theme.barImage : nil forBarMetrics:UIBarMetricsDefault];
+    }
+    [self.view setNeedsLayout];
     _heading.text = self.title;
     _heading.textColor = theme.text;
     _back.accessibilityLabel = YKText(@"Back");
     [_back setImage:YKIcon(@"back", theme.text) forState:UIControlStateNormal];
     _back.backgroundColor = theme.surfaceHigh;
-    _actionButton.backgroundColor = theme.surfaceHigh;
+    [theme styleKey:_actionButton radius:20];
+    _actionButton.backgroundColor = theme.isClassic ? [UIColor clearColor] : theme.surfaceHigh;
     [_actionButton setTitleColor:theme.accent forState:UIControlStateNormal];
     [_actionButton setTitleColor:theme.secondaryText forState:UIControlStateDisabled];
 }
 
 - (void)closeSettings:(void (^)(void))completion {
-    [self.view endEditing:YES];
-    if (self.navigationController.modalPresentationStyle == UIModalPresentationFormSheet) {
+    [self.navigationController.view endEditing:YES];
+    if (self.theme.isClassic || self.navigationController.modalPresentationStyle == UIModalPresentationFormSheet) {
         [self dismissViewControllerAnimated:!YKReducedMotion() completion:completion];
         return;
     }
@@ -187,7 +216,9 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 }
 
 - (void)doneTapped {
-    if (_settingsMotion) {
+    if (self.navigationController.isBeingDismissed)
+        return;
+    if (_settingsMotion && !self.theme.isClassic) {
         if (self.navigationController.viewControllers.count > 1) {
             YKSettingsTransition(self.navigationController.view, NO, YES);
             [self.navigationController popViewControllerAnimated:NO];
@@ -197,9 +228,9 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
         return;
     }
     if (self.navigationController.viewControllers.count > 1)
-        [self.navigationController popViewControllerAnimated:YES];
+        [self.navigationController popViewControllerAnimated:!YKReducedMotion()];
     else
-        [self dismissViewControllerAnimated:YES completion:nil];
+        [self dismissViewControllerAnimated:!YKReducedMotion() completion:nil];
 }
 
 @end
@@ -257,11 +288,11 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 - (void)applyTheme {
     [super applyTheme];
     YKTheme *theme = [self theme];
-    self.tableView.backgroundColor = theme.background;
+    self.tableView.backgroundColor = _style == UITableViewStyleGrouped ? theme.pageBackground : theme.background;
     self.tableView.separatorColor = theme.divider;
     if (_emptyLabel) {
         _emptyLabel.textColor = theme.secondaryText;
-        _emptyLabel.backgroundColor = theme.background;
+        _emptyLabel.backgroundColor = self.tableView.backgroundColor;
     }
     [self.tableView reloadData];
 }
@@ -276,7 +307,7 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
     }
     _emptyLabel.text = text;
     _emptyLabel.textColor = [self theme].secondaryText;
-    _emptyLabel.backgroundColor = [self theme].background;
+    _emptyLabel.backgroundColor = self.tableView.backgroundColor;
     // the label also paints the table behind grouped rows on iOS 6
     _emptyLabel.userInteractionEnabled = NO;
 }
@@ -298,7 +329,7 @@ void YKSettingsTransition(UIView *host, BOOL opening, BOOL nested) {
     transition.subtype = nested ? (opening ? kCATransitionFromRight : kCATransitionFromLeft)
                                 : (opening ? kCATransitionFromTop : kCATransitionFromBottom);
     transition.duration = opening ? 0.32 : 0.24;
-    transition.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2 :0.75 :0.2 :1];
+    transition.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.05 :0.7 :0.1 :1];
     [host.layer addAnimation:transition forKey:@"yk.settings"];
 }
 
@@ -309,7 +340,7 @@ void YKEnter(UIView *view, CGFloat offset) {
     motion.fromValue = @(offset);
     motion.toValue = @0;
     motion.duration = 0.32;
-    motion.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2 :0.8 :0.2 :1];
+    motion.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.05 :0.7 :0.1 :1];
     CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
     fade.fromValue = @0;
     fade.toValue = @(view.alpha);
@@ -319,6 +350,7 @@ void YKEnter(UIView *view, CGFloat offset) {
 }
 
 @implementation YKToggle {
+    UISwitch *_native;
     UIView *_track;
     UIView *_thumb;
     YKTheme *_theme;
@@ -329,6 +361,14 @@ void YKEnter(UIView *view, CGFloat offset) {
     if (!self)
         return nil;
     _theme = [theme retain];
+    if (theme.isClassic) {
+        _native = [[[UISwitch alloc] initWithFrame:CGRectZero] autorelease];
+        [_native sizeToFit];
+        self.frame = _native.bounds;
+        [_native addTarget:self action:@selector(nativeChanged) forControlEvents:UIControlEventValueChanged];
+        [self addSubview:_native];
+        return self;
+    }
     _track = [[UIView alloc] initWithFrame:CGRectMake(0, 6, 52, 32)];
     _track.userInteractionEnabled = NO;
     _track.layer.cornerRadius = 16;
@@ -349,8 +389,22 @@ void YKEnter(UIView *view, CGFloat offset) {
     [super dealloc];
 }
 
+- (void)nativeChanged {
+    _on = _native.on;
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+
+- (void)setAccessibilityLabel:(NSString *)label {
+    [super setAccessibilityLabel:label];
+    _native.accessibilityLabel = label;
+}
+
 - (void)setOn:(BOOL)on {
     _on = on;
+    if (_native) {
+        _native.on = on;
+        return;
+    }
     _track.backgroundColor = on ? _theme.accent : _theme.surfaceHigh;
     _track.layer.borderWidth = on ? 0 : 2;
     _thumb.backgroundColor = on ? _theme.accentText : _theme.secondaryText;
@@ -364,6 +418,10 @@ void YKEnter(UIView *view, CGFloat offset) {
 
 - (void)setEnabled:(BOOL)enabled {
     [super setEnabled:enabled];
+    if (_native) {
+        _native.enabled = enabled;
+        return;
+    }
     self.alpha = enabled ? 1 : 0.4;
     if (!enabled)
         self.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
@@ -421,7 +479,11 @@ void YKEnter(UIView *view, CGFloat offset) {
     UIScrollView *panel = [[UIScrollView alloc] initWithFrame:CGRectZero];
     popup->_panel = panel;
     panel.backgroundColor = theme.surface;
-    panel.layer.cornerRadius = 26;
+    panel.layer.cornerRadius = theme.isClassic ? 10 : 26;
+    if (theme.isClassic) {
+        panel.layer.borderWidth = 1;
+        panel.layer.borderColor = theme.divider.CGColor;
+    }
     [popup addSubview:panel];
     popup->_heading = [[UILabel alloc] initWithFrame:CGRectZero];
     popup->_message = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -449,10 +511,8 @@ void YKEnter(UIView *view, CGFloat offset) {
             field.delegate = popup;
             field.placeholder = field == popup->_address ? YKText(@"Site address") : YKText(@"Name");
             field.accessibilityLabel = field.placeholder;
-            field.backgroundColor = theme.surfaceHigh;
-            field.textColor = theme.text;
+            [theme styleField:field radius:12];
             field.font = theme.bodyFont;
-            field.layer.cornerRadius = 12;
             field.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
             field.autocorrectionType = UITextAutocorrectionTypeNo;
             field.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -480,13 +540,17 @@ void YKEnter(UIView *view, CGFloat offset) {
         NSDictionary *item = [action isKindOfClass:[NSDictionary class]] ? action : nil;
         button.titleLabel.backgroundColor = [UIColor clearColor];
         [button setTitle:item ? [item objectForKey:@"title"] : action forState:UIControlStateNormal];
+        if ([item objectForKey:@"hint"]) {
+            button.alpha = 0.65;
+            button.accessibilityHint = [item objectForKey:@"hint"];
+        }
         if (item) {
             button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
             button.contentEdgeInsets = UIEdgeInsetsMake(0, 18, 0, 18);
             button.titleEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 0);
             UIImage *image = [item objectForKey:@"image"];
-            if (!image)
-                image = YKLogo([item objectForKey:@"icon"]);
+            if (!image && [item objectForKey:@"icon"])
+                image = YKProviderLogo([item objectForKey:@"icon"], theme.isClassic);
             button.imageView.contentMode = UIViewContentModeScaleAspectFit;
             if ([image isKindOfClass:[UIImage class]])
                 [button setImage:image forState:UIControlStateNormal];
@@ -503,6 +567,12 @@ void YKEnter(UIView *view, CGFloat offset) {
                 button.imageEdgeInsets = UIEdgeInsetsMake(0, -12, 0, 0);
             }
         }
+        if (theme.isClassic && !checked && !(save && !cancel)) {
+            [theme styleKey:button radius:17];
+            button.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+        } else if (theme.isClassic) {
+            button.layer.cornerRadius = 7;
+        }
         [button addTarget:popup action:@selector(choose:) forControlEvents:UIControlEventTouchUpInside];
         [panel addSubview:button];
         [popup->_buttons addObject:button];
@@ -510,7 +580,8 @@ void YKEnter(UIView *view, CGFloat offset) {
     [host addSubview:popup];
     [popup setNeedsLayout];
     [popup layoutIfNeeded];
-    YKEnter(panel, 14);
+    if (!theme.isClassic)
+        YKEnter(panel, 14);
     if (!YKReducedMotion()) {
         popup.alpha = 0;
         [UIView animateWithDuration:0.22 animations:^{ popup.alpha = 1; }];
