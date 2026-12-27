@@ -1,0 +1,93 @@
+diff --git a/third_party/blink/renderer/core/layout/layout_object.cc b/third_party/blink/renderer/core/layout/layout_object.cc
+--- a/third_party/blink/renderer/core/layout/layout_object.cc
++++ b/third_party/blink/renderer/core/layout/layout_object.cc
+@@ -4539,6 +4539,35 @@
+   }
+ }
+ 
++namespace {
++
++class VisibleParentScopes {
++  STACK_ALLOCATED();
++
++ public:
++  explicit VisibleParentScopes(const Element* base) : base_(base) {}
++
++  bool Contains(const Node& node) const {
++    if (!base_ || &node.GetTreeScope() == &base_->GetTreeScope()) {
++      return true;
++    }
++    // document scope has no enclosing scope. slots may still hide a parent
++    if (!base_->IsInShadowTree()) {
++      return false;
++    }
++    if (scopes_.empty()) {
++      scopes_ = base_->GetAncestorTreeScopes();
++    }
++    return scopes_.Contains(&node.GetTreeScope());
++  }
++
++ private:
++  const Element* base_;
++  mutable HeapHashSet<Member<TreeScope>> scopes_;
++};
++
++}  // namespace
++
+ Element* LayoutObject::ScrollParent(const Element* base) const {
+   NOT_DESTROYED();
+ 
+@@ -4556,10 +4585,7 @@
+   }
+ 
+   bool last_container_fixed = IsFixedPositioned();
+-  HeapHashSet<Member<TreeScope>> ancestor_tree_scopes;
+-  if (base) {
+-    ancestor_tree_scopes = base->GetAncestorTreeScopes();
+-  }
++  const VisibleParentScopes visible(base);
+ 
+   // 2. Let ancestor be the containing block of the element in the flat tree and
+   //    repeat these substeps:
+@@ -4576,8 +4602,7 @@
+     if (IsA<LayoutView>(ancestor)) {
+       Element* scrolling_element = GetDocument().scrollingElement();
+       if (!last_container_fixed && scrolling_element &&
+-          (!base ||
+-           ancestor_tree_scopes.Contains(&scrolling_element->GetTreeScope()))) {
++          visible.Contains(*scrolling_element)) {
+         return scrolling_element;
+       }
+       return nullptr;
+@@ -4585,9 +4610,7 @@
+ 
+     // 2. If ancestor is not closed-shadow-hidden from the element, and is a
+     //    scroll container, terminate this algorithm and return ancestor.
+-    if ((!base ||
+-         ancestor_tree_scopes.Contains(&ancestor_node->GetTreeScope())) &&
+-        ancestor->IsScrollContainer()) {
++    if (ancestor->IsScrollContainer() && visible.Contains(*ancestor_node)) {
+       return DynamicTo<Element>(ancestor_node);
+     }
+ 
+@@ -4615,10 +4638,7 @@
+     return nullptr;
+ 
+   bool in_position_fixed = IsFixedPositioned();
+-  HeapHashSet<Member<TreeScope>> ancestor_tree_scopes;
+-  if (base) {
+-    ancestor_tree_scopes = base->GetAncestorTreeScopes();
+-  }
++  const VisibleParentScopes visible(base);
+   float effective_zoom = StyleRef().EffectiveZoom();
+   Node* node = nullptr;
+   for (LayoutObject* ancestor = Parent(); ancestor;
+@@ -4632,7 +4652,7 @@
+     // closed shadow hidden from |base|. If we keep going up the flat tree, then
+     // we will eventually get to a node which is not closed shadow hidden from
+     // |base|. https://github.com/w3c/csswg-drafts/issues/159
+-    if (base && !ancestor_tree_scopes.Contains(&node->GetTreeScope())) {
++    if (!visible.Contains(*node)) {
+       // If a fixed position containing block is found within the shadow tree,
+       // we should treat it as exiting the fixed position mode.
+       if (ancestor->CanContainFixedPositionObjects()) {
