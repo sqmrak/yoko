@@ -66,6 +66,6 @@ f7b3793b2728954f1b8c05c80a845b6b78705b305f1f8ab14e728ba19fc08df5  0064-bind-iosu
 d15fe74c4a47119de2a6621d084c67b5cdd0714e0445a747fd7608146e3d8bfa  0066-sync-video-layer-and-reuse-yuv-uniforms.patch
 e6166be7a5972a637bd385b57039261690029df0af6f6b2d6d239247f9b3baef  0067-match-ios-link-outputs.patch
 850978ec169c88b7847962987c0befc8b39d65062ecfd5dc924bae72e6366024  0068-retry-aligned-superpages-on-armv7.patch
-4742e0e3dc409486c342d29872307c377cb9468fda88bfe7af4b52d4bd368593  0069-avoid-retained-drawables-on-ios6.patch
+6116ffc22ce77e5deb24f3609b5df3d96744b85f57fe7f01b01bb55fb414a8e5  0069-avoid-retained-drawables-on-ios6.patch
 fd5448885890848e53f2a3085cd0dfad7d6d1235df69a37fa104970c94cf57be  0070-recover-interrupted-v8-start.patch
 92997a151fde141c2c7b938654478bd5eeddc1009b5b8dbd8abbbd3258b4b8ff  0071-omit-iosurface-dawn-cache-without-dawn.patch

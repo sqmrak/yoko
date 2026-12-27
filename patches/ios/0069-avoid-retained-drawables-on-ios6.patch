@@ -13,4 +13,4 @@ diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/acce
 +      kEAGLDrawablePropertyRetainedBacking : @(retain),
        kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
      };
-     // A layer's drawable is one point per pixel unless told the scale.
+     // a drawable defaults to one pixel per point
