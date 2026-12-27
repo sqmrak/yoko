@@ -165,6 +165,7 @@ static UIImage *YKLanguageFlag(NSInteger index, YKTheme *theme) {
 
 @interface YKSettingCell : UITableViewCell
 @property(nonatomic, assign) UIRectCorner corners;
+@property(nonatomic, assign) BOOL classic;
 @property(nonatomic, readonly) UILabel *heading;
 @property(nonatomic, readonly) UILabel *detail;
 @property(nonatomic, readonly) UIImageView *badge;
@@ -213,10 +214,11 @@ static UIImage *YKLanguageFlag(NSInteger index, YKTheme *theme) {
         _heading.frame = CGRectMake(62, top, textWidth, title);
         _detail.frame = CGRectMake(62, top + title + 3, textWidth, MAX(0, detail - 3));
     }
-    CGRect rect = CGRectInset(self.bounds, 0, 1);
+    CGFloat radius = _classic ? 9 : 18;
+    CGRect rect = CGRectInset(self.bounds, 0, _classic ? 0 : 1);
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect
                                              byRoundingCorners:_corners
-                                                   cornerRadii:CGSizeMake(18, 18)];
+                                                   cornerRadii:CGSizeMake(radius, radius)];
     CAShapeLayer *mask = (CAShapeLayer *)self.layer.mask;
     if (!mask) {
         mask = [CAShapeLayer layer];
@@ -331,8 +333,60 @@ static CGFloat YKIconSide(void) {
 @interface YKSettingsController : YKTableController <UITableViewDataSource>
 @end
 
+static CGPathRef YKThemeMask(CGRect bounds, CGPoint center, CGFloat radius) {
+    UIBezierPath *path = [UIBezierPath bezierPathWithRect:bounds];
+    [path appendPath:[UIBezierPath bezierPathWithOvalInRect:
+        CGRectMake(center.x - radius, center.y - radius, radius * 2, radius * 2)]];
+    return path.CGPath;
+}
+
+static void YKChangeAppearance(UIView *host, CGPoint center, void (^apply)(void)) {
+    if (YKReducedMotion() || !host.window || CGRectIsEmpty(host.bounds)) {
+        apply();
+        return;
+    }
+    // cap the snapshot at one megapixel on a large sheet
+    CGSize size = host.bounds.size;
+    CGFloat scale = MIN([UIScreen mainScreen].scale, sqrt(1000000.0 / (size.width * size.height)));
+    UIGraphicsBeginImageContextWithOptions(size, YES, scale);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    if (!context) {
+        UIGraphicsEndImageContext();
+        apply();
+        return;
+    }
+    [host.layer renderInContext:context];
+    UIImage *snapshot = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    apply();
+    if (!snapshot)
+        return;
+    [host layoutIfNeeded];
+    UIImageView *cover = [[[UIImageView alloc] initWithImage:snapshot] autorelease];
+    cover.frame = host.bounds;
+    cover.accessibilityElementsHidden = YES;
+    cover.userInteractionEnabled = NO;
+    [host addSubview:cover];
+    CGFloat dx = MAX(center.x, size.width - center.x);
+    CGFloat dy = MAX(center.y, size.height - center.y);
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = cover.bounds;
+    mask.fillRule = kCAFillRuleEvenOdd;
+    mask.path = YKThemeMask(cover.bounds, center, hypot(dx, dy) + 2);
+    cover.layer.mask = mask;
+    CABasicAnimation *open = [CABasicAnimation animationWithKeyPath:@"path"];
+    open.fromValue = (id)YKThemeMask(cover.bounds, center, 1);
+    open.toValue = (id)mask.path;
+    open.duration = 0.5;
+    open.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.05 :0.7 :0.1 :1];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{ [cover removeFromSuperview]; }];
+    [mask addAnimation:open forKey:@"yk.appearance"];
+    [CATransaction commit];
+}
+
 @implementation YKSettingsController {
-    UITextField *_filter;
+    YKSearchField *_filter;
     NSMutableArray *_sections;
     NSMutableArray *_headers;
     NSMutableArray *_switchRows;
@@ -358,31 +412,38 @@ static CGFloat YKIconSide(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.backgroundView = nil;
-    self.tableView.rowHeight = 64;
     self.tableView.sectionFooterHeight = 1;
     self.tableView.delaysContentTouches = YES;
     self.tableView.canCancelContentTouches = YES;
     UIView *header = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 64)] autorelease];
-    _filter = [[[UITextField alloc] initWithFrame:CGRectInset(header.bounds, 16, 9)] autorelease];
+    _filter = [[[YKSearchField alloc] initWithFrame:CGRectInset(header.bounds, 16, 9)] autorelease];
     _filter.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _filter.layer.cornerRadius = 23;
+    _filter.font = [UIFont systemFontOfSize:16];
     _filter.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     _filter.clearButtonMode = UITextFieldViewModeWhileEditing;
     _filter.autocorrectionType = UITextAutocorrectionTypeNo;
     _filter.returnKeyType = UIReturnKeySearch;
     _filter.leftViewMode = UITextFieldViewModeAlways;
-    _filter.leftView = [[[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 48, 44)] autorelease];
+    _filter.leftView = [[[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)] autorelease];
     _filter.leftView.contentMode = UIViewContentModeCenter;
     [_filter addTarget:self action:@selector(reloadRows) forControlEvents:UIControlEventEditingChanged];
     [_filter addTarget:self action:@selector(endSearch) forControlEvents:UIControlEventEditingDidEndOnExit];
     [header addSubview:_filter];
     self.tableView.tableHeaderView = header;
-    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reloadRows];
+}
+
+- (void)applyTheme {
+    [super applyTheme];
+    [self.theme styleSearchField:_filter radius:23];
+    self.tableView.rowHeight = self.theme.isClassic ? 54 : 64;
+    self.tableView.separatorStyle = self.theme.isClassic ? UITableViewCellSeparatorStyleSingleLine
+                                                        : UITableViewCellSeparatorStyleNone;
+    ((UIImageView *)_filter.leftView).image = [self.theme icon:@"search" color:self.theme.secondaryText];
 }
 
 - (void)endSearch {
@@ -468,6 +529,8 @@ static CGFloat YKIconSide(void) {
                icon:@"search"
               value:[self searchEngineName]];
     [self addSection:YKText(@"Appearance")];
+    [self addChoice:@"design" title:YKText(@"Design") icon:@"image"
+              value:store.isClassic ? YKText(@"Classic") : YKText(@"Modern")];
     BOOL quiet = self.browser.selectedTab.withoutHistory;
     if (!quiet)
         [self addChoice:@"theme" title:YKText(@"Theme") icon:@"palette" value:[self themeName]];
@@ -535,9 +598,6 @@ static CGFloat YKIconSide(void) {
                icon:@"info"];
 
     _filter.placeholder = YKText(@"Search settings");
-    _filter.textColor = self.theme.text;
-    _filter.backgroundColor = self.theme.surfaceHigh;
-    ((UIImageView *)_filter.leftView).image = YKIcon(@"search", self.theme.secondaryText);
     NSString *query = [_filter.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (query.length) {
         for (NSInteger i = (NSInteger)_sections.count - 1; i >= 0; --i) {
@@ -582,6 +642,10 @@ static CGFloat YKIconSide(void) {
     label.text = [_headers objectAtIndex:section];
     label.font = [UIFont boldSystemFontOfSize:15];
     label.textColor = self.theme.secondaryText;
+    if (self.theme.isClassic) {
+        label.shadowOffset = CGSizeMake(0, self.theme.isDark ? -1 : 1);
+        label.shadowColor = self.theme.isDark ? [UIColor blackColor] : [UIColor whiteColor];
+    }
     [header addSubview:label];
     return header;
 }
@@ -606,6 +670,7 @@ static CGFloat YKIconSide(void) {
         corners |= UIRectCornerTopLeft | UIRectCornerTopRight;
     if (indexPath.row + 1 == [tableView numberOfRowsInSection:indexPath.section])
         corners |= UIRectCornerBottomLeft | UIRectCornerBottomRight;
+    cell.classic = theme.isClassic;
     cell.corners = corners;
     [cell setNeedsLayout];
     cell.backgroundView.backgroundColor = theme.surface;
@@ -633,7 +698,7 @@ static CGFloat YKIconSide(void) {
         UIButton *reset = [UIButton buttonWithType:UIButtonTypeCustom];
         reset.tag = 2;
         reset.backgroundColor = [theme.accent colorWithAlphaComponent:0.12];
-        reset.layer.cornerRadius = 16;
+        [theme styleKey:reset radius:16];
         reset.titleLabel.font = [UIFont boldSystemFontOfSize:14];
         reset.imageEdgeInsets = UIEdgeInsetsMake(0, -4, 0, 4);
         reset.frame = CGRectMake(width - 92, 4, 84, 44);
@@ -644,7 +709,20 @@ static CGFloat YKIconSide(void) {
         [reset setImage:YKIcon(@"reload", theme.accent) forState:UIControlStateNormal];
         [reset addTarget:self action:@selector(resetZoom:) forControlEvents:UIControlEventTouchUpInside];
         [cell.contentView addSubview:reset];
-        YKZoomSlider *slider = [[[YKZoomSlider alloc] initWithFrame:CGRectMake(18, 46, width - 36, 44)] autorelease];
+        CGRect frame = CGRectMake(18, 46, width - 36, 44);
+        if (theme.isClassic) {
+            UISlider *slider = [[[UISlider alloc] initWithFrame:frame] autorelease];
+            slider.tag = 3;
+            slider.minimumValue = 50;
+            slider.maximumValue = 200;
+            slider.value = [YKStore shared].pageZoom;
+            slider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            slider.accessibilityLabel = title.text;
+            [slider addTarget:self action:@selector(zoomChanged:) forControlEvents:UIControlEventValueChanged];
+            [cell.contentView addSubview:slider];
+            return cell;
+        }
+        YKZoomSlider *slider = [[[YKZoomSlider alloc] initWithFrame:frame] autorelease];
         slider.tag = 3;
         slider.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         slider.percent = [YKStore shared].pageZoom;
@@ -656,14 +734,15 @@ static CGFloat YKIconSide(void) {
     }
     cell.heading.text = [row objectForKey:@"title"];
     cell.heading.textColor = theme.text;
-    cell.heading.font = theme.bodyFont;
+    cell.heading.font = theme.isClassic ? [UIFont boldSystemFontOfSize:15] : theme.bodyFont;
     cell.detail.text = [row objectForKey:@"value"];
     cell.detail.textColor = theme.secondaryText;
     cell.accessibilityLabel = cell.heading.text;
     cell.accessibilityValue = cell.detail.text;
     BOOL language = [[row objectForKey:@"key"] isEqualToString:@"language"];
-    cell.badge.image = language ? YKLanguageFlag(YKLanguageIndex(), theme) : YKIcon(icon, theme.accent);
+    cell.badge.image = language ? YKLanguageFlag(YKLanguageIndex(), theme) : [theme icon:icon color:theme.accent];
     cell.badge.backgroundColor = theme.surfaceHigh;
+    cell.badge.layer.cornerRadius = theme.isClassic ? 6 : 10;
     if ([kind isEqualToString:@"switch"]) {
         cell.accessoryType = UITableViewCellAccessoryNone;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -698,9 +777,10 @@ static CGFloat YKIconSide(void) {
     }
     if ([kind isEqualToString:@"zoom"])
         return 96;
-    CGFloat width = MAX(80, tableView.bounds.size.width - 74 - 40 -
-                        ([kind isEqualToString:@"switch"] ? 72 : 34));
-    CGFloat height = [[row objectForKey:@"title"] sizeWithFont:self.theme.bodyFont
+    CGFloat accessory = [kind isEqualToString:@"switch"] ? (self.theme.isClassic ? 100 : 72) : 34;
+    CGFloat width = MAX(80, tableView.bounds.size.width - 74 - 40 - accessory);
+    UIFont *font = self.theme.isClassic ? [UIFont boldSystemFontOfSize:15] : self.theme.bodyFont;
+    CGFloat height = [[row objectForKey:@"title"] sizeWithFont:font
                                              constrainedToSize:CGSizeMake(width, CGFLOAT_MAX)
                                                  lineBreakMode:NSLineBreakByWordWrapping].height;
     return MAX(tableView.rowHeight, ceil(height) + ([row objectForKey:@"value"] ? 41 : 20));
@@ -749,13 +829,23 @@ static CGFloat YKIconSide(void) {
 }
 
 - (void)resetZoom:(UIButton *)button {
-    YKZoomSlider *slider = (YKZoomSlider *)[button.superview viewWithTag:3];
-    slider.percent = 100;
+    UIControl *slider = (UIControl *)[button.superview viewWithTag:3];
+    if ([slider isKindOfClass:[UISlider class]])
+        ((UISlider *)slider).value = 100;
+    else
+        ((YKZoomSlider *)slider).percent = 100;
     [slider sendActionsForControlEvents:UIControlEventValueChanged];
 }
 
-- (void)zoomChanged:(YKZoomSlider *)slider {
-    NSInteger percent = slider.percent;
+- (void)zoomChanged:(UIControl *)slider {
+    NSInteger percent;
+    if ([slider isKindOfClass:[UISlider class]]) {
+        UISlider *native = (UISlider *)slider;
+        percent = 5 * lroundf(native.value / 5);
+        native.value = percent;
+    } else {
+        percent = ((YKZoomSlider *)slider).percent;
+    }
     if ([YKStore shared].pageZoom == percent)
         return;
     [YKStore shared].pageZoom = percent;
@@ -820,8 +910,10 @@ static CGFloat YKIconSide(void) {
             YKBrowserController *browser = self.browser;
             [self closeSettings:^{ [browser checkForUpdates]; }];
         } else if ([action isEqualToString:@"about"]) {
-            YKSettingsTransition(self.navigationController.view, YES, YES);
-            [self.navigationController pushViewController:YKAbout(self.browser) animated:NO];
+            if (!self.theme.isClassic)
+                YKSettingsTransition(self.navigationController.view, YES, YES);
+            [self.navigationController pushViewController:YKAbout(self.browser)
+                                               animated:self.theme.isClassic && !YKReducedMotion()];
         } else if ([action isEqualToString:@"log"]) {
             [self.navigationController pushViewController:YKLog(self.browser) animated:YES];
         }
@@ -846,14 +938,22 @@ static CGFloat YKIconSide(void) {
                 [providers addObject:@{@"title": name, @"icon": name.lowercaseString}];
             choices = providers;
             selected = store.searchEngine;
+        } else if ([key isEqualToString:@"design"]) {
+            id classic = YKText(@"Classic");
+            if (![YKStore classicAvailable])
+                classic = @{@"title": classic, @"image": YKIcon(@"lock", self.theme.secondaryText) ?: [NSNull null],
+                            @"hint": YKText(@"Classic design is available on iOS 5 to 7.")};
+            choices = @[YKText(@"Modern"), classic];
+            selected = store.isClassic ? 1 : 0;
         } else if ([key isEqualToString:@"theme"]) {
-            choices = @[ YKText(@"Light"),
-                         YKText(@"Dark"),
-                         YKText(@"Black") ];
+            choices = store.isClassic ? @[YKText(@"Light"), YKText(@"Dark")]
+                                      : @[YKText(@"Light"), YKText(@"Dark"), YKText(@"Black")];
             selected = store.theme;
         }
         if (!choices)
             return;
+        CGRect rect = [tableView rectForRowAtIndexPath:indexPath];
+        CGPoint origin = [tableView convertPoint:CGPointMake(42, CGRectGetMidY(rect)) toView:self.view];
         [YKPopup showIn:self.navigationController.view theme:self.theme
                   title:[row objectForKey:@"title"] message:nil actions:choices
                selected:selected destructive:NO completion:^(NSInteger value) {
@@ -867,12 +967,26 @@ static CGFloat YKIconSide(void) {
             } else if ([key isEqualToString:@"searchEngine"]) {
                 store.searchEngine = value;
                 [self.browser applySearchEngine];
-            } else if ([key isEqualToString:@"theme"]) {
-                if (self.browser.selectedTab.withoutHistory)
+            } else {
+                BOOL design = [key isEqualToString:@"design"];
+                if (design && value == 1 && ![YKStore classicAvailable]) {
+                    [YKPopup showIn:self.navigationController.view theme:self.theme title:YKText(@"Classic")
+                        message:YKText(@"Classic design is available on iOS 5 to 7.") actions:@[]
+                        selected:-1 destructive:NO completion:nil];
                     return;
-                store.theme = (YKThemeStyle)value;
-                [self.browser applyTheme];
+                }
+                if (value == selected || (!design && self.browser.selectedTab.withoutHistory))
+                    return;
+                YKChangeAppearance(self.view, origin, ^{
+                    if (design)
+                        store.classic = value == 1;
+                    else
+                        store.theme = (YKThemeStyle)value;
+                    [self.browser applyTheme];
+                    [self reloadRows];
+                });
                 [self.browser applySiteSettings];
+                return;
             }
             [self reloadRows];
         }];

@@ -42,6 +42,29 @@ class Resources(unittest.TestCase):
         for name in ("plus", "history", "refine", "search"):
             self.assertTrue((ROOT / "art/glyphs" / (name + ".svg")).is_file(), name)
 
+    def test_design_selection(self):
+        shell = ROOT / "engine/yoko_ios/shell"
+        store = (shell / "yk_store.mm").read_text()
+        settings = (shell / "yk_settings.mm").read_text()
+        self.assertIn('[YKStore classicAvailable] &&', store)
+        self.assertIn('if (classic && ![YKStore classicAvailable])', store)
+        self.assertIn('integerForKey:classic ? @"YKClassicTheme" : @"YKTheme"', store)
+        self.assertIn('setInteger:value forKey:classic ? @"YKClassicTheme" : @"YKTheme"', store)
+        self.assertIn('YKIcon(@"lock"', settings)
+        self.assertIn('store.isClassic ? @[YKText(@"Light"), YKText(@"Dark")]', settings)
+        self.assertIn('YKChangeAppearance(self.view, origin', settings)
+        self.assertIn('if (YKReducedMotion() || !host.window', settings)
+
+    def test_classic_art(self):
+        self.stage("arm64")
+        for path in (ROOT / "art/classic").glob("*.png"):
+            self.assertEqual((self.bundle / path.name).read_bytes(), path.read_bytes())
+
+    def test_missing_classic_art(self):
+        (self.root / "art/classic/classic-field-dark@2x.png").unlink()
+        with self.assertRaisesRegex(stage.StageError, "classic-field-dark"):
+            self.stage()
+
     def test_alternate_icons(self):
         info = plistlib.loads((ROOT / "app/Info.plist").read_bytes())
         stage.validate_foxium(self.root, info)
@@ -158,6 +181,58 @@ class Resources(unittest.TestCase):
         for provider in ("google", "yandex", "duckduckgo", "bing", "github", "telegram"):
             name = "logo-%s.png" % provider
             self.assertEqual((self.bundle / name).read_bytes(), (ROOT / "art/branding" / name).read_bytes())
+
+        for provider in ("google", "yandex", "duckduckgo", "bing"):
+            name = "classic-%s.png" % provider
+            self.assertEqual((self.bundle / name).read_bytes(), (ROOT / "art/branding" / name).read_bytes())
+
+    def test_classic_home_surfaces(self):
+        shell = ROOT / "engine/yoko_ios/shell"
+        theme = (shell / "yk_theme.mm").read_text()
+        browser = (shell / "yk_browser_controller.mm").read_text()
+        self.assertIn("_addKey.image = theme.addSiteKey;", browser)
+        self.assertIn("shape == YKGlossAddSite ? 60 : 44", theme)
+        self.assertIn("self.backgroundColor = theme.pageBackground;", browser)
+        self.assertIn("field.background = _searchField;", theme)
+        self.assertIn("[button setBackgroundImage:_searchField forState:UIControlStateNormal]", theme)
+        self.assertIn("styleSearchButton:_compactSearch", browser)
+        self.assertIn("styleSearchButton:_search", browser)
+
+    def test_classic_search_contrast(self):
+        shell = ROOT / "engine/yoko_ios/shell"
+        theme = (shell / "yk_theme.mm").read_text()
+        search = theme.split("- (void)styleSearchField:", 1)[1].split("- (void)styleField:", 1)[0]
+        self.assertIn("field.textColor = _dark ? [UIColor whiteColor] : _text;", search)
+        self.assertIn("field.keyboardAppearance = _dark ? UIKeyboardAppearanceAlert : UIKeyboardAppearanceDefault;", search)
+        self.assertIn("setTitleColor:_classic && _dark ? [UIColor whiteColor] : _secondaryText", search)
+        self.assertNotIn('YKClassicIcon(@"search", [UIColor whiteColor], YES)', (shell / "yk_settings.mm").read_text())
+
+    def test_classic_address_bar(self):
+        shell = ROOT / "engine/yoko_ios/shell"
+        theme = (shell / "yk_theme.mm").read_text()
+        browser = (shell / "yk_browser_controller.mm").read_text()
+        icons = (shell / "yk_icons.mm").read_text()
+        self.assertIn("dark ? YKDarkSearchWell() : theme->_field", theme)
+        self.assertIn('[name isEqualToString:@"plus"] || [name isEqualToString:@"close"]', icons)
+        self.assertIn('icon:@"plus" color:fieldInk', browser)
+        self.assertIn('icon:@"close" color:_theme.isClassic ? fieldInk', browser)
+        self.assertIn("_newTabButton.imageView.transform = CGAffineTransformMakeScale(plusScale, plusScale)", browser)
+
+    def test_classic_wordmark(self):
+        self.stage("armv7")
+        name = "classic-wordmark.png"
+        self.assertEqual((self.bundle / name).read_bytes(), (ROOT / "art/branding" / name).read_bytes())
+
+    def test_missing_classic_wordmark(self):
+        name = "classic-wordmark.png"
+        (self.root / "art/branding" / name).unlink()
+        with self.assertRaisesRegex(stage.StageError, "classic-wordmark"):
+            self.stage("armv7")
+
+    def test_missing_classic_logo(self):
+        (self.root / "art/branding/classic-bing.png").unlink()
+        with self.assertRaisesRegex(stage.StageError, "classic-bing"):
+            self.stage()
 
     def test_log_font(self):
         self.stage()
