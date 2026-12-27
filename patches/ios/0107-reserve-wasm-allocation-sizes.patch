@@ -1,0 +1,11 @@
+diff --git a/v8/src/wasm/wasm-code-manager.cc b/v8/src/wasm/wasm-code-manager.cc
+--- a/v8/src/wasm/wasm-code-manager.cc
++++ b/v8/src/wasm/wasm-code-manager.cc
+@@ -2765,6 +2765,7 @@
+   CHECK(jump_tables.is_valid());
+ 
+   std::vector<size_t> sizes;
++  sizes.reserve(results.size());
+   for (const auto& result : results) {
+     sizes.emplace_back(RoundUp<kCodeAlignment>(result.code_desc.instr_size));
+   }
