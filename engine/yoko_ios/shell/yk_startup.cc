@@ -354,6 +354,7 @@ int main(int argc, char **argv) {
     const auto budget = yk_arm64_page_budget(memory, cores, pool_mb);
 #endif
     AppendPageSwitches(switches, budget, Exists(data + "/nogpu"));
+    switches.push_back("--disable-blink-features=AdInterestGroupAPI,Fledge");
     if (!IsPad())
         switches.push_back("--enable-blink-features=VideoFullscreenOrientationLock");
 #if defined(__arm__) && !defined(__arm64__)
