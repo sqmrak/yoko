@@ -147,8 +147,9 @@ def extract(archive, tree, work, expected):
         if not validate_tree(root, expected):
             raise FetchError("%s has no usable Chromium tree" % archive)
         tree.parent.mkdir(parents=True, exist_ok=True)
-        if tree.exists():
-            raise FetchError("%s appeared while extracting" % tree)
+        # rename can replace the empty output directory meow creates, never a populated tree
+        if tree.is_symlink():
+            raise FetchError("%s is a symlink" % tree)
         root.rename(tree)
         print("yoko: unpacked %s" % tree, flush=True)
     finally:
@@ -176,7 +177,7 @@ def main():
         print("yoko: source is already verified at %s" % engine.src)
         return
 
-    if engine.src.exists():
+    if engine.src.is_symlink() or (engine.src.exists() and (not engine.src.is_dir() or any(engine.src.iterdir()))):
         raise FetchError(
             "%s exists without a matching .yoko-source-sha256; "
             "remove it or point YOKO_ENGINE_SRC at another tree"
