@@ -20,7 +20,7 @@ draws the browser around it.
 | `ipa-filza` | interpreter ipa | armv7 and arm64 |
 | `ipa-trollstore` | ipa | arm64 |
 
-all builds except Filza probe executable memory at startup unless JIT is
+standalone builds except Filza probe executable memory at startup unless JIT is
 disabled. Filza always uses the interpreter. see [packages](docs/packages.md)
 for signing, installation paths and the checks before packaging.
 
@@ -59,6 +59,10 @@ go to `build/packages/`. the engine checkout, objects and downloaded tools
 stay under `build/engine/` by default.
 
 ## libyoko
+
+`meow build web-armv7 web-arm64` builds [YKWebView](docs/webview.md), a
+UIKit view backed by Chromium, Blink and V8. each slice has its own
+`libyoko.dylib`, header and engine data in `build/lib/web/`.
 
 `meow build libyoko` builds the [C core](docs/core.md) as a static library
 for armv7 and arm64. use it for URL handling, request filtering and SQLite

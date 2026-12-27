@@ -20,6 +20,11 @@ JIT. failure to create it selects the interpreter. the main isolate clears
 the marker once ready. a later regular launch renames a leftover marker to
 `jitless`. developer settings can request another attempt on restart.
 
+when a host loads yoko as a guest image, startup skips the probe and
+uses the interpreter. the guest uses its own Chromium resources when the
+host bundle lacks them. [YKWebView](webview.md) also runs in interpreter
+mode.
+
 ## compilation
 
 Sparkplug produces baseline code. Maglev and TurboFan can spend more time

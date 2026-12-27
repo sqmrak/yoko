@@ -42,6 +42,12 @@ covers the two deployment targets and the universal executable.
 
 ## libyoko
 
+[YKWebView](docs/webview.md) enters Chromium from the host app. keep
+`main` and the app delegate in the executable. `yk_startup.cc` prepares
+the switches for both entry points. build `web-armv7` and `web-arm64`
+when changing the view or its link inputs. check that the host keeps its
+own key window and that removing one view leaves the other page alive.
+
 `meow build libyoko` archives the C files in `engine/yoko_ios/core`.
 the browser compiles the same files through the `core` source set in
 `engine/yoko_ios/BUILD.gn`. list new sources there too. keep the public C
