@@ -2814,7 +2814,7 @@ static double LaunchSpring(double seconds) {
     if (!_selected || _fullscreen)
         return;
     [self beginAddressEditing];
-    if (!_selected.ntp)
+    if (_editing && !_selected.ntp)
         [_addressField selectAll:nil];
 }
 
@@ -2828,7 +2828,9 @@ static double LaunchSpring(double seconds) {
     _addressField.placeholder = YKText(@"Search or enter address");
     [self updateAddress];
     [self reloadSuggestions];
-    [_addressField becomeFirstResponder];
+    // iOS 6 can refuse focus while a form sheet still owns the keyboard
+    if (!_addressField.isFirstResponder && ![_addressField becomeFirstResponder])
+        [self endAddressEditing];
 }
 
 - (void)endAddressEditing {
