@@ -56,27 +56,27 @@ diff --git a/gpu/ipc/service/image_transport_surface_ios.mm b/gpu/ipc/service/im
    if (gl::GetGLImplementation() == gl::kGLImplementationEGLGLES2 ||
        gl::GetGLImplementation() == gl::kGLImplementationEGLANGLE) {
      return base::MakeRefCounted<ImageTransportSurfaceOverlayMacEGL>(
-@@ -39,6 +57,22 @@
+@@ -39,6 +57,21 @@
      return base::WrapRefCounted<gl::GLSurface>(new gl::GLSurfaceStub);
    }
  
-+  if (UsesDeviceOpenGLES()) {
-+    CALayer* layer = [CALayerFrameSinkProvider layerForHandle:surface_handle];
-+    if (layer == nil) {
-+      LOG(ERROR) << "No layer for the surface handle " << surface_handle;
-+      return nullptr;
-+    }
-+    // The ANGLE surface retains the layer.
-+    auto surface = base::MakeRefCounted<gl::NativeViewGLSurfaceEGL>(
-+        display->GetAs<gl::GLDisplayEGL>(), (__bridge void*)layer,
-+        /*vsync_provider=*/nullptr);
-+    if (!surface->Initialize(format)) {
-+      return nullptr;
-+    }
-+    return surface;
-+  }
+-  return nullptr;
++  if (!UsesDeviceOpenGLES())
++    return nullptr;
 +
-   return nullptr;
++  CALayer* drawable = [CALayerFrameSinkProvider layerForHandle:surface_handle];
++  if (!drawable) {
++    LOG(ERROR) << "detached EGL view " << surface_handle;
++    return nullptr;
++  }
++  auto* egl = display->GetAs<gl::GLDisplayEGL>();
++  auto window = base::MakeRefCounted<gl::NativeViewGLSurfaceEGL>(
++      egl, (__bridge void*)drawable, nullptr);
++  if (!window->Initialize(format)) {
++    LOG(ERROR) << "cannot initialize EGL window " << surface_handle;
++    return nullptr;
++  }
++  return window;
  }
  
 diff --git a/ui/accelerated_widget_mac/BUILD.gn b/ui/accelerated_widget_mac/BUILD.gn
@@ -121,20 +121,17 @@ diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/acce
  
  namespace {
  
-@@ -14,6 +20,12 @@
+@@ -14,6 +20,9 @@
    return map;
  }
  
-+// The map is filled on the main thread and read by the display compositor.
-+std::mutex& ProviderMapLock() {
-+  static std::mutex lock;
-+  return lock;
-+}
++// the GPU reads handles while UIKit registers and detaches views
++std::mutex g_provider_lock;
 +
  }  // namespace
  
  @implementation CALayerFrameSinkProvider {
-@@ -28,21 +40,47 @@
+@@ -28,21 +37,47 @@
    return _view_handle;
  }
  
@@ -155,30 +152,30 @@ diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/acce
 +      kEAGLDrawablePropertyRetainedBacking : @NO,
 +      kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
 +    };
-+    // A layer's drawable is one point per pixel unless told the scale.
++    // a drawable defaults to one pixel per point
 +    self.contentScaleFactor = UIScreen.mainScreen.scale;
 +#endif
      static uint64_t last_sequence_number = 0;
      _view_handle = ++last_sequence_number;
-+    std::lock_guard<std::mutex> hold(ProviderMapLock());
++    std::lock_guard<std::mutex> guard(g_provider_lock);
      WidgetToSinkProviderMap().insert(std::make_pair(_view_handle, self));
    }
    return self;
  }
  
  - (void)dealloc {
-+  std::lock_guard<std::mutex> hold(ProviderMapLock());
++  std::lock_guard<std::mutex> guard(g_provider_lock);
    WidgetToSinkProviderMap().erase(_view_handle);
  }
  
 ++ (CALayer*)layerForHandle:(uint64_t)viewHandle {
-+  std::lock_guard<std::mutex> hold(ProviderMapLock());
++  std::lock_guard<std::mutex> guard(g_provider_lock);
 +  auto found = WidgetToSinkProviderMap().find(viewHandle);
 +  return found == WidgetToSinkProviderMap().end() ? nil : found->second.layer;
 +}
 +
  + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle {
-+  std::lock_guard<std::mutex> hold(ProviderMapLock());
++  std::lock_guard<std::mutex> guard(g_provider_lock);
    auto found = WidgetToSinkProviderMap().find(viewHandle);
    if (found == WidgetToSinkProviderMap().end()) {
      return nullptr;
