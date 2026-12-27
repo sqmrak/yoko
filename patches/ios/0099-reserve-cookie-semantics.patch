@@ -1,0 +1,11 @@
+diff --git a/net/cookies/cookie_monster.cc b/net/cookies/cookie_monster.cc
+--- a/net/cookies/cookie_monster.cc
++++ b/net/cookies/cookie_monster.cc
+@@ -767,6 +767,7 @@
+     GetAllCookiesWithAccessSemanticsCallback callback,
+     const CookieList& cookie_list) {
+   std::vector<CookieAccessSemantics> access_semantics_list;
++  access_semantics_list.reserve(cookie_list.size());
+   for (const CanonicalCookie& cookie : cookie_list) {
+     access_semantics_list.push_back(GetAccessSemanticsForCookie(cookie));
+   }
