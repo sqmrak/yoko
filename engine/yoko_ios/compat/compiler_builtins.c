@@ -1,6 +1,5 @@
-/* compiler-rt helpers that clang emits for iOS 7 and newer, while the link
-   floor is iOS 5. calls go through volatile pointers so the optimizer cannot
-   turn a fallback into the helper being defined */
+/* the compat target uses -fno-builtin so clang cannot fold pow and
+   paired sin/cos calls back into these iOS 7 entry points */
 
 #undef _FORTIFY_SOURCE
 #define _FORTIFY_SOURCE 0
@@ -12,32 +11,25 @@
 
 #include "compat.h"
 
-static double (*volatile yk_pow)(double, double) = pow;
-static float (*volatile yk_powf)(float, float) = powf;
-static double (*volatile yk_sin)(double) = sin;
-static double (*volatile yk_cos)(double) = cos;
-static float (*volatile yk_sinf)(float) = sinf;
-static float (*volatile yk_cosf)(float) = cosf;
-
 YK_HIDDEN double __exp10(double value) {
-    return yk_pow(10.0, value);
+    return pow(10.0, value);
 }
 
 YK_HIDDEN float __exp10f(float value) {
-    return yk_powf(10.0f, value);
+    return powf(10.0f, value);
 }
 
 YK_HIDDEN struct __double2 __sincos_stret(double value) {
     struct __double2 result;
-    result.__sinval = yk_sin(value);
-    result.__cosval = yk_cos(value);
+    result.__sinval = sin(value);
+    result.__cosval = cos(value);
     return result;
 }
 
 YK_HIDDEN struct __float2 __sincosf_stret(float value) {
     struct __float2 result;
-    result.__sinval = yk_sinf(value);
-    result.__cosval = yk_cosf(value);
+    result.__sinval = sinf(value);
+    result.__cosval = cosf(value);
     return result;
 }
 

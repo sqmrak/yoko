@@ -55,14 +55,15 @@ source_set("core") {
 # symbol reference that would pull an object member out of an archive.
 source_set("compat") {
   sources = [
+    "compat/clocks.c",
     "compat/collections.m",
     "compat/compat.h",
-    "compat/compiler.c",
+    "compat/compiler_builtins.c",
     "compat/corefoundation.c",
     "compat/foundation_ui.m",
-    "compat/frameworks.m",
-    "compat/iosurface.c",
-    "compat/libsystem.c",
+    "compat/framework_symbols.m",
+    "compat/surface_api.c",
+    "compat/system_calls.c",
     "compat/tlv_atexit.c",
     "compat/uikit.m",
   ]

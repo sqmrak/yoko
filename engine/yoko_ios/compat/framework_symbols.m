@@ -7,6 +7,7 @@
 #endif
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGFont.h>
 #include <CoreGraphics/CGGeometry.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,15 +25,9 @@ YK_HIDDEN const CFStringRef NSURLIsExcludedFromBackupKey =
     CFSTR("NSURLIsExcludedFromBackupKey");
 YK_HIDDEN const CFStringRef kCGColorSpaceSRGB = CFSTR("kCGColorSpaceSRGB");
 
-typedef struct CGDataProvider *CGDataProviderRef;
-typedef struct CGFont *CGFontRef;
 typedef const struct __CTFont *CTFontRef;
 typedef const struct __CTFontDescriptor *CTFontDescriptorRef;
 
-CGDataProviderRef CGDataProviderCreateWithCFData(CFDataRef data);
-void CGDataProviderRelease(CGDataProviderRef provider);
-CGFontRef CGFontCreateWithDataProvider(CGDataProviderRef provider);
-void CGFontRelease(CGFontRef font);
 bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error);
 CTFontRef CTFontCreateWithGraphicsFont(CGFontRef font, CGFloat size,
                                        const void *matrix,
@@ -41,18 +36,27 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font);
 CTFontRef CTFontCreateForString(CTFontRef font, CFStringRef string,
                                 CFRange range);
 
-YK_HIDDEN CTFontDescriptorRef
-CTFontManagerCreateFontDescriptorFromData(CFDataRef data) {
-    YK_SYSTEM(CTFontManagerCreateFontDescriptorFromData);
-    if (yk_system && kCFCoreFoundationVersionNumber >= 1140.1)
-        return yk_system(data);
+static CGFontRef yk_font_from_data(CFDataRef data) {
     CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
     if (!provider)
         return NULL;
     CGFontRef graphics = CGFontCreateWithDataProvider(provider);
     CGDataProviderRelease(provider);
+    return graphics;
+}
+
+YK_HIDDEN CTFontDescriptorRef
+CTFontManagerCreateFontDescriptorFromData(CFDataRef data) {
+    if (!data || CFDataGetLength(data) == 0)
+        return NULL;
+    YK_SYSTEM(CTFontManagerCreateFontDescriptorFromData);
+    /* iOS 7 can crash when CoreText builds a descriptor from web font data */
+    if (yk_system && kCFCoreFoundationVersionNumber >= kCFCoreFoundationVersionNumber_iOS_8_0)
+        return yk_system(data);
+    CGFontRef graphics = yk_font_from_data(data);
     if (!graphics)
         return NULL;
+    /* registration can fail for a font already known to the process */
     CTFontManagerRegisterGraphicsFont(graphics, NULL);
     CTFontRef font = CTFontCreateWithGraphicsFont(graphics, 0, NULL, NULL);
     CGFontRelease(graphics);
@@ -85,7 +89,11 @@ YK_HIDDEN CFArrayRef SecTrustCopyCertificateChain(SecTrustRef trust) {
     YK_SYSTEM(SecTrustCopyCertificateChain);
     if (yk_system)
         return yk_system(trust);
+    if (!trust)
+        return NULL;
     CFIndex count = SecTrustGetCertificateCount(trust);
+    if (count < 0)
+        return NULL;
     CFMutableArrayRef chain =
         CFArrayCreateMutable(kCFAllocatorDefault, count, &kCFTypeArrayCallBacks);
     if (!chain)
@@ -93,8 +101,11 @@ YK_HIDDEN CFArrayRef SecTrustCopyCertificateChain(SecTrustRef trust) {
     for (CFIndex index = 0; index < count; ++index) {
         SecCertificateRef certificate =
             SecTrustGetCertificateAtIndex(trust, index);
-        if (certificate)
-            CFArrayAppendValue(chain, certificate);
+        if (!certificate) {
+            CFRelease(chain);
+            return NULL;
+        }
+        CFArrayAppendValue(chain, certificate);
     }
     return chain;
 }
@@ -122,24 +133,18 @@ YK_HIDDEN OSStatus SecTrustSetOCSPResponse(SecTrustRef trust,
 /* the 5.1 SDK lacks the attributed text key and the wide colour strings
    that Chromium reads even when comparing a standard video profile */
 YK_HIDDEN const CFStringRef NSForegroundColorAttributeName = CFSTR("NSColor");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionColorPrimaries_DCI_P3 = CFSTR("DCI_P3");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionColorPrimaries_ITU_R_2020 = CFSTR("ITU_R_2020");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionColorPrimaries_P3_D65 = CFSTR("P3_D65");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionTransferFunction_ITU_R_2020 = CFSTR("ITU_R_2020");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG = CFSTR("ITU_R_2100_HLG");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionTransferFunction_Linear = CFSTR("Linear");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ = CFSTR("SMPTE_ST_2084_PQ");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionTransferFunction_SMPTE_ST_428_1 = CFSTR("SMPTE_ST_428_1");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionTransferFunction_sRGB = CFSTR("sRGB");
-YK_HIDDEN const CFStringRef kCMFormatDescriptionYCbCrMatrix_ITU_R_2020 = CFSTR("ITU_R_2020");
-YK_HIDDEN const CFStringRef kCVImageBufferColorPrimaries_DCI_P3 = CFSTR("DCI_P3");
-YK_HIDDEN const CFStringRef kCVImageBufferColorPrimaries_ITU_R_2020 = CFSTR("ITU_R_2020");
-YK_HIDDEN const CFStringRef kCVImageBufferColorPrimaries_P3_D65 = CFSTR("P3_D65");
-YK_HIDDEN const CFStringRef kCVImageBufferTransferFunction_ITU_R_2020 = CFSTR("ITU_R_2020");
-YK_HIDDEN const CFStringRef kCVImageBufferTransferFunction_ITU_R_2100_HLG = CFSTR("ITU_R_2100_HLG");
-YK_HIDDEN const CFStringRef kCVImageBufferTransferFunction_Linear = CFSTR("Linear");
-YK_HIDDEN const CFStringRef kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ = CFSTR("SMPTE_ST_2084_PQ");
-YK_HIDDEN const CFStringRef kCVImageBufferTransferFunction_SMPTE_ST_428_1 = CFSTR("SMPTE_ST_428_1");
-YK_HIDDEN const CFStringRef kCVImageBufferTransferFunction_sRGB = CFSTR("sRGB");
-YK_HIDDEN const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_2020 = CFSTR("ITU_R_2020");
+#define YK_VIDEO_KEY(key, value) \
+    YK_HIDDEN const CFStringRef kCMFormatDescription##key = CFSTR(value); \
+    YK_HIDDEN const CFStringRef kCVImageBuffer##key = CFSTR(value)
+
+YK_VIDEO_KEY(ColorPrimaries_DCI_P3, "DCI_P3");
+YK_VIDEO_KEY(ColorPrimaries_ITU_R_2020, "ITU_R_2020");
+YK_VIDEO_KEY(ColorPrimaries_P3_D65, "P3_D65");
+YK_VIDEO_KEY(TransferFunction_ITU_R_2020, "ITU_R_2020");
+YK_VIDEO_KEY(TransferFunction_ITU_R_2100_HLG, "ITU_R_2100_HLG");
+YK_VIDEO_KEY(TransferFunction_Linear, "Linear");
+YK_VIDEO_KEY(TransferFunction_SMPTE_ST_2084_PQ, "SMPTE_ST_2084_PQ");
+YK_VIDEO_KEY(TransferFunction_SMPTE_ST_428_1, "SMPTE_ST_428_1");
+YK_VIDEO_KEY(TransferFunction_sRGB, "sRGB");
+YK_VIDEO_KEY(YCbCrMatrix_ITU_R_2020, "ITU_R_2020");
 #endif

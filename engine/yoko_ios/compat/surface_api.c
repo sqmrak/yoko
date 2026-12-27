@@ -15,26 +15,22 @@ typedef int32_t yk_iosurface_result;
 
 #define YK_IO_UNSUPPORTED ((yk_iosurface_result)0xE00002C7)
 
-YK_HIDDEN const CFStringRef kIOSurfaceAllocSize = CFSTR("IOSurfaceAllocSize");
-YK_HIDDEN const CFStringRef kIOSurfaceWidth = CFSTR("IOSurfaceWidth");
-YK_HIDDEN const CFStringRef kIOSurfaceHeight = CFSTR("IOSurfaceHeight");
-YK_HIDDEN const CFStringRef kIOSurfaceBytesPerRow =
-    CFSTR("IOSurfaceBytesPerRow");
-YK_HIDDEN const CFStringRef kIOSurfaceBytesPerElement =
-    CFSTR("IOSurfaceBytesPerElement");
-YK_HIDDEN const CFStringRef kIOSurfacePixelFormat =
-    CFSTR("IOSurfacePixelFormat");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneInfo = CFSTR("IOSurfacePlaneInfo");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneWidth = CFSTR("IOSurfacePlaneWidth");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneHeight =
-    CFSTR("IOSurfacePlaneHeight");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneBytesPerRow =
-    CFSTR("IOSurfacePlaneBytesPerRow");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneOffset =
-    CFSTR("IOSurfacePlaneOffset");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneSize = CFSTR("IOSurfacePlaneSize");
-YK_HIDDEN const CFStringRef kIOSurfacePlaneBytesPerElement =
-    CFSTR("IOSurfacePlaneBytesPerElement");
+#define YK_SURFACE_KEY(field) \
+    YK_HIDDEN const CFStringRef kIOSurface##field = CFSTR("IOSurface" #field)
+
+YK_SURFACE_KEY(AllocSize);
+YK_SURFACE_KEY(Width);
+YK_SURFACE_KEY(Height);
+YK_SURFACE_KEY(BytesPerRow);
+YK_SURFACE_KEY(BytesPerElement);
+YK_SURFACE_KEY(PixelFormat);
+YK_SURFACE_KEY(PlaneInfo);
+YK_SURFACE_KEY(PlaneWidth);
+YK_SURFACE_KEY(PlaneHeight);
+YK_SURFACE_KEY(PlaneBytesPerRow);
+YK_SURFACE_KEY(PlaneOffset);
+YK_SURFACE_KEY(PlaneSize);
+YK_SURFACE_KEY(PlaneBytesPerElement);
 
 #define YK_IO_FORWARD(type, name, params, args, fallback) \
     YK_HIDDEN type name params;                           \
@@ -61,28 +57,27 @@ YK_IO_FORWARD(mach_port_t, IOSurfaceCreateMachPort, (yk_iosurface surface),
               (surface), MACH_PORT_NULL)
 YK_IO_FORWARD(yk_iosurface, IOSurfaceLookupFromMachPort, (mach_port_t port),
               (port), NULL)
-YK_IO_FORWARD(size_t, IOSurfaceGetAllocSize, (yk_iosurface surface),
-              (surface), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetWidth, (yk_iosurface surface), (surface), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetHeight, (yk_iosurface surface), (surface), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetBytesPerElement, (yk_iosurface surface),
-              (surface), 0)
-YK_IO_FORWARD(uint32_t, IOSurfaceGetPixelFormat, (yk_iosurface surface),
-              (surface), 0)
-YK_IO_FORWARD(void *, IOSurfaceGetBaseAddress, (yk_iosurface surface),
-              (surface), NULL)
-YK_IO_FORWARD(size_t, IOSurfaceGetPlaneCount, (yk_iosurface surface),
-              (surface), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetWidthOfPlane,
-              (yk_iosurface surface, size_t plane), (surface, plane), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetHeightOfPlane,
-              (yk_iosurface surface, size_t plane), (surface, plane), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetBytesPerElementOfPlane,
-              (yk_iosurface surface, size_t plane), (surface, plane), 0)
-YK_IO_FORWARD(size_t, IOSurfaceGetBytesPerRowOfPlane,
-              (yk_iosurface surface, size_t plane), (surface, plane), 0)
-YK_IO_FORWARD(void *, IOSurfaceGetBaseAddressOfPlane,
-              (yk_iosurface surface, size_t plane), (surface, plane), NULL)
+
+#define YK_SURFACE_FIELD(type, field) \
+    YK_IO_FORWARD(type, IOSurfaceGet##field, (yk_iosurface surface), (surface), 0)
+#define YK_PLANE_FIELD(type, field) \
+    YK_IO_FORWARD(type, IOSurfaceGet##field##OfPlane, \
+                  (yk_iosurface surface, size_t index), (surface, index), 0)
+
+YK_SURFACE_FIELD(size_t, AllocSize)
+YK_SURFACE_FIELD(uint32_t, PixelFormat)
+YK_SURFACE_FIELD(size_t, PlaneCount)
+
+#define YK_SHARED_FIELD(type, field) \
+    YK_SURFACE_FIELD(type, field) \
+    YK_PLANE_FIELD(type, field)
+
+YK_SHARED_FIELD(void *, BaseAddress)
+YK_SHARED_FIELD(size_t, Width)
+YK_SHARED_FIELD(size_t, Height)
+YK_SHARED_FIELD(size_t, BytesPerElement)
+YK_PLANE_FIELD(size_t, BytesPerRow)
+
 YK_IO_FORWARD(yk_iosurface_result, IOSurfaceLock,
               (yk_iosurface surface, uint32_t options, uint32_t *seed),
               (surface, options, seed), YK_IO_UNSUPPORTED)
@@ -105,16 +100,12 @@ YK_HIDDEN size_t IOSurfaceAlignProperty(CFStringRef property, size_t value) {
     YK_SYSTEM(IOSurfaceAlignProperty);
     if (yk_system)
         return yk_system(property, value);
-    size_t (*alignment_of)(CFStringRef) =
-        (size_t (*)(CFStringRef))dlsym(RTLD_DEFAULT,
-                                        "IOSurfaceGetPropertyAlignment");
-    size_t alignment = alignment_of ? alignment_of(property) : 1;
-    if (alignment <= 1)
+    typedef size_t (*alignment_fn)(CFStringRef);
+    static yk_symbol alignment;
+    alignment_fn query = (alignment_fn)yk_lookup(&alignment, "IOSurfaceGetPropertyAlignment");
+    size_t unit = query ? query(property) : 0;
+    if (unit < 2)
         return value;
-    size_t remainder = value % alignment;
-    if (!remainder)
-        return value;
-    if (value > SIZE_MAX - (alignment - remainder))
-        return SIZE_MAX;
-    return value + alignment - remainder;
+    size_t padding = (unit - value % unit) % unit;
+    return padding > SIZE_MAX - value ? SIZE_MAX : value + padding;
 }

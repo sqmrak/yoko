@@ -8,8 +8,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <mach/mach.h>
-#include <mach/mach_time.h>
-#include <mach/thread_act.h>
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <sched.h>
@@ -19,121 +17,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/time.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "compat.h"
-
-static void yk_fill_ns(uint64_t nanoseconds, struct timespec *out) {
-    out->tv_sec = (time_t)(nanoseconds / 1000000000ull);
-    out->tv_nsec = (long)(nanoseconds % 1000000000ull);
-}
-
-static mach_timebase_info_data_t yk_timebase;
-static pthread_once_t yk_timebase_once = PTHREAD_ONCE_INIT;
-
-static void yk_read_timebase(void) {
-    mach_timebase_info(&yk_timebase);
-}
-
-/* the timebase is initialized once; a zero denominator means it has not run */
-static uint64_t yk_uptime_ns(void) {
-    pthread_once(&yk_timebase_once, yk_read_timebase);
-    uint64_t ticks = mach_absolute_time();
-    if (yk_timebase.denom == 0)
-        return 0;
-    if (yk_timebase.numer == yk_timebase.denom)
-        return ticks;
-    /* constant divisors avoid the armv7 runtime's general 64-bit divide */
-    if (yk_timebase.denom == 3)
-        return ticks * yk_timebase.numer / 3;
-    return ticks * yk_timebase.numer / yk_timebase.denom;
-}
-
-YK_HIDDEN int clock_gettime(clockid_t clock, struct timespec *result) {
-    YK_SYSTEM(clock_gettime);
-    if (yk_system)
-        return yk_system(clock, result);
-    if (!result) {
-        errno = EINVAL;
-        return -1;
-    }
-    switch (clock) {
-    case CLOCK_REALTIME: {
-        struct timeval value;
-        if (gettimeofday(&value, NULL) != 0)
-            return -1;
-        result->tv_sec = value.tv_sec;
-        result->tv_nsec = value.tv_usec * 1000;
-        return 0;
-    }
-    case CLOCK_MONOTONIC:
-    case CLOCK_MONOTONIC_RAW:
-    case CLOCK_MONOTONIC_RAW_APPROX:
-    case CLOCK_UPTIME_RAW:
-    case CLOCK_UPTIME_RAW_APPROX: {
-        yk_fill_ns(yk_uptime_ns(), result);
-        return 0;
-    }
-    case CLOCK_THREAD_CPUTIME_ID: {
-        thread_basic_info_data_t info;
-        mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
-        if (thread_info(pthread_mach_thread_np(pthread_self()),
-                        THREAD_BASIC_INFO, (thread_info_t)&info,
-                        &count) != KERN_SUCCESS) {
-            errno = EINVAL;
-            return -1;
-        }
-        uint64_t micros = (uint64_t)info.user_time.seconds * 1000000ull +
-                          (uint64_t)info.user_time.microseconds +
-                          (uint64_t)info.system_time.seconds * 1000000ull +
-                          (uint64_t)info.system_time.microseconds;
-        result->tv_sec = (time_t)(micros / 1000000ull);
-        result->tv_nsec = (long)(micros % 1000000ull) * 1000;
-        return 0;
-    }
-    case CLOCK_PROCESS_CPUTIME_ID: {
-        struct rusage usage;
-        if (getrusage(RUSAGE_SELF, &usage) != 0)
-            return -1;
-        uint64_t micros = (uint64_t)usage.ru_utime.tv_sec * 1000000ull +
-                          (uint64_t)usage.ru_utime.tv_usec +
-                          (uint64_t)usage.ru_stime.tv_sec * 1000000ull +
-                          (uint64_t)usage.ru_stime.tv_usec;
-        result->tv_sec = (time_t)(micros / 1000000ull);
-        result->tv_nsec = (long)(micros % 1000000ull) * 1000;
-        return 0;
-    }
-    default:
-        errno = EINVAL;
-        return -1;
-    }
-}
-
-YK_HIDDEN unsigned long long clock_gettime_nsec_np(clockid_t clock) {
-    YK_SYSTEM(clock_gettime_nsec_np);
-    if (yk_system)
-        return yk_system(clock);
-    /* iOS 5 to 9 already have uptime in ticks, avoid two 64-bit divisions on armv7 */
-    switch (clock) {
-    case CLOCK_MONOTONIC:
-    case CLOCK_MONOTONIC_RAW:
-    case CLOCK_MONOTONIC_RAW_APPROX:
-    case CLOCK_UPTIME_RAW:
-    case CLOCK_UPTIME_RAW_APPROX:
-        return yk_uptime_ns();
-    default:
-        break;
-    }
-    struct timespec result;
-    if (clock_gettime(clock, &result) != 0)
-        return 0;
-    return (unsigned long long)result.tv_sec * 1000000000ull +
-           (unsigned long long)result.tv_nsec;
-}
 
 YK_HIDDEN void *aligned_alloc(size_t alignment, size_t size) {
     void *memory = NULL;
@@ -142,8 +29,11 @@ YK_HIDDEN void *aligned_alloc(size_t alignment, size_t size) {
         errno = EINVAL;
         return NULL;
     }
-    if (posix_memalign(&memory, alignment, size) != 0)
+    int error = posix_memalign(&memory, alignment, size);
+    if (error) {
+        errno = error;
         return NULL;
+    }
     return memory;
 }
 
@@ -332,28 +222,34 @@ YK_HIDDEN void abort_report_np(const char *format, ...) {
     abort();
 }
 
-static int yk_join_path(int directory, const char *path, char *out) {
-    char base[PATH_MAX];
-
+static const char *yk_path_at(int directory, const char *path,
+                              char *buffer, size_t capacity) {
     if (!path) {
         errno = EFAULT;
-        return -1;
+        return NULL;
     }
-    if (path[0] == '/' || directory == AT_FDCWD) {
-        if (strlen(path) >= PATH_MAX) {
-            errno = ENAMETOOLONG;
-            return -1;
-        }
-        strcpy(out, path);
-        return 0;
+    if (!*path) {
+        errno = ENOENT;
+        return NULL;
     }
-    if (fcntl(directory, F_GETPATH, base) == -1)
-        return -1;
-    if (snprintf(out, PATH_MAX, "%s/%s", base, path) >= PATH_MAX) {
+    if (*path == '/' || directory == AT_FDCWD)
+        return path;
+
+    /* F_GETPATH writes up to PATH_MAX bytes and takes no size argument */
+    if (capacity < PATH_MAX) {
         errno = ENAMETOOLONG;
-        return -1;
+        return NULL;
     }
-    return 0;
+    if (fcntl(directory, F_GETPATH, buffer) < 0)
+        return NULL;
+    size_t used = strnlen(buffer, capacity);
+    size_t room = used < capacity ? capacity - used - 1 : 0;
+    if (!room || strlcpy(buffer + used + 1, path, room) >= room) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
+    buffer[used] = '/';
+    return buffer;
 }
 
 YK_HIDDEN int openat(int directory, const char *path, int flags, ...) {
@@ -368,9 +264,10 @@ YK_HIDDEN int openat(int directory, const char *path, int flags, ...) {
     if (yk_system)
         return yk_system(directory, path, flags, mode);
     char joined[PATH_MAX];
-    if (yk_join_path(directory, path, joined) != 0)
+    path = yk_path_at(directory, path, joined, sizeof(joined));
+    if (!path)
         return -1;
-    return open(joined, flags, mode);
+    return open(path, flags, mode);
 }
 
 YK_HIDDEN int fstatat(int directory, const char *path, struct stat *status,
@@ -379,14 +276,15 @@ YK_HIDDEN int fstatat(int directory, const char *path, struct stat *status,
     if (yk_system)
         return yk_system(directory, path, status, flags);
     char joined[PATH_MAX];
-    if (yk_join_path(directory, path, joined) != 0)
+    path = yk_path_at(directory, path, joined, sizeof(joined));
+    if (!path)
         return -1;
     if (flags & ~AT_SYMLINK_NOFOLLOW) {
         errno = EINVAL;
         return -1;
     }
-    return (flags & AT_SYMLINK_NOFOLLOW) ? lstat(joined, status)
-                                         : stat(joined, status);
+    return (flags & AT_SYMLINK_NOFOLLOW) ? lstat(path, status)
+                                         : stat(path, status);
 }
 
 YK_HIDDEN int unlinkat(int directory, const char *path, int flags) {
@@ -394,9 +292,10 @@ YK_HIDDEN int unlinkat(int directory, const char *path, int flags) {
     if (yk_system)
         return yk_system(directory, path, flags);
     char joined[PATH_MAX];
-    if (yk_join_path(directory, path, joined) != 0)
+    path = yk_path_at(directory, path, joined, sizeof(joined));
+    if (!path)
         return -1;
-    return (flags & AT_REMOVEDIR) ? rmdir(joined) : unlink(joined);
+    return (flags & AT_REMOVEDIR) ? rmdir(path) : unlink(path);
 }
 
 YK_HIDDEN int mkdirat(int directory, const char *path, mode_t mode) {
@@ -404,9 +303,10 @@ YK_HIDDEN int mkdirat(int directory, const char *path, mode_t mode) {
     if (yk_system)
         return yk_system(directory, path, mode);
     char joined[PATH_MAX];
-    if (yk_join_path(directory, path, joined) != 0)
+    path = yk_path_at(directory, path, joined, sizeof(joined));
+    if (!path)
         return -1;
-    return mkdir(joined, mode);
+    return mkdir(path, mode);
 }
 
 YK_HIDDEN ssize_t readlinkat(int directory, const char *path, char *buffer,
@@ -415,9 +315,10 @@ YK_HIDDEN ssize_t readlinkat(int directory, const char *path, char *buffer,
     if (yk_system)
         return yk_system(directory, path, buffer, size);
     char joined[PATH_MAX];
-    if (yk_join_path(directory, path, joined) != 0)
+    path = yk_path_at(directory, path, joined, sizeof(joined));
+    if (!path)
         return -1;
-    return readlink(joined, buffer, size);
+    return readlink(path, buffer, size);
 }
 
 YK_HIDDEN DIR *fdopendir(int descriptor) {
@@ -522,12 +423,16 @@ YK_HIDDEN kern_return_t mach_vm_map(vm_map_t task, mach_vm_address_t *address,
         return yk_system(task, address, size, mask, flags, object, offset,
                          copy, protection, maximum_protection, inheritance);
 #if defined(__arm__) && !defined(__arm64__)
+    if (!address || *address > UINT32_MAX || size > UINT32_MAX ||
+        mask > UINT32_MAX || offset > UINT32_MAX)
+        return KERN_INVALID_ARGUMENT;
     vm_address_t address32 = (vm_address_t)*address;
     kern_return_t result =
         vm_map(task, &address32, (vm_size_t)size, (vm_address_t)mask, flags,
                object, (vm_offset_t)offset, copy, protection,
                maximum_protection, inheritance);
-    *address = address32;
+    if (result == KERN_SUCCESS)
+        *address = address32;
     return result;
 #else
     (void)task;
@@ -560,10 +465,10 @@ YK_HIDDEN int proc_regionfilename(int pid, uint64_t address, void *buffer,
     YK_SYSTEM(proc_regionfilename);
     if (yk_system)
         return yk_system(pid, address, buffer, buffer_size);
-    (void)pid;
-    (void)address;
-    (void)buffer;
-    (void)buffer_size;
+    /* Chromium treats a zero length as an unavailable mapping name */
+    if (buffer && buffer_size)
+        ((char *)buffer)[0] = 0;
+    errno = ENOSYS;
     return 0;
 }
 
@@ -634,23 +539,9 @@ void *yk_dispatch_queue_create_with_target(const char *label, void *attributes,
 YK_HIDDEN void *yk_dispatch_queue_create_with_target(const char *label,
                                                      void *attributes,
                                                      void *target) {
-    static void *(*real)(const char *, void *, void *);
-    static int state;
-    void *(*resolved)(const char *, void *, void *) = NULL;
-
-    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 0) {
-        int expected = 0;
-        if (__atomic_compare_exchange_n(&state, &expected, 1, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            real = (void *(*)(const char *, void *, void *))dlsym(
-                RTLD_DEFAULT, "dispatch_queue_create_with_target$V2");
-            __atomic_store_n(&state, real ? 2 : 3, __ATOMIC_RELEASE);
-        }
-    }
-    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2)
-        resolved = real;
-    if (resolved)
-        return resolved(label, attributes, target);
+    YK_SYSTEM_NAMED(yk_dispatch_queue_create_with_target, "dispatch_queue_create_with_target$V2");
+    if (yk_system)
+        return yk_system(label, attributes, target);
     void *queue = dispatch_queue_create(label, attributes);
     if (queue && target)
         dispatch_set_target_queue(queue, target);

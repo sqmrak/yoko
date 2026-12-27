@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-source = Path("engine/yoko_ios/compat/libsystem.c").read_text()
+source = Path("engine/yoko_ios/compat/system_calls.c").read_text()
 locks = source[source.index("/* a spin lock"):source.index("YK_HIDDEN int CCRandomGenerateBytes")]
 prefix = """
 #define _DEFAULT_SOURCE
