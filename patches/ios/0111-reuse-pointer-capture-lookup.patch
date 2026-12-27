@@ -1,0 +1,15 @@
+diff --git a/third_party/blink/renderer/core/input/pointer_event_manager.cc b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+--- a/third_party/blink/renderer/core/input/pointer_event_manager.cc
++++ b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+@@ -228,8 +228,9 @@
+ Element* PointerEventManager::GetEffectiveTargetForPointerEvent(
+     Element* target,
+     PointerId pointer_id) {
+-  if (pointer_capture_target_.Contains(pointer_id)) {
+-    return pointer_capture_target_.at(pointer_id);
++  if (auto found = pointer_capture_target_.find(pointer_id);
++      found != pointer_capture_target_.end()) {
++    return found->value;
+   }
+   return target;
+ }
