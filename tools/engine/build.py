@@ -108,7 +108,7 @@ def optional_args(slice_name):
     if order in ("", "off", "0"):
         pass
     elif order == "use":
-        value = os.environ.get("YOKO_ORDER_FILE")
+        value = os.environ.get("YOKO_ORDER_FILE_" + slice_name.upper(), os.environ.get("YOKO_ORDER_FILE"))
         if not value:
             raise BuildError("YOKO_ORDER=use needs YOKO_ORDER_FILE")
         path = Path(value).expanduser()
@@ -134,13 +134,10 @@ def render_args(engine, slice_name):
         raise BuildError("%s is missing" % template_path)
     version = sdk_version(engine.compile_sdk)
     paths = engine.slice(slice_name)
-    crt = paths.crt_dir / "crt1.3.1.o"
     values = {
         "YOKO_SDK": engine.compile_sdk,
         "YOKO_LINK_SDK": paths.link_sdk,
-        # an arm64 image links for iOS 7 and starts through LC_MAIN; only an
-        # executable that starts through crt1.3.1.o names a crt directory
-        "YOKO_CRT_DIR": paths.crt_dir if crt.is_file() else "",
+        "YOKO_CRT_DIR": paths.crt_dir,
         "YOKO_THEOS_BIN": engine.theos / "toolchain" / "linux" / "iphone" / "bin",
         "YOKO_THEOS_TOOLCHAIN": engine.theos / "toolchain" / "linux" / "iphone",
         "YOKO_SDK_PLATFORM_PATH": engine.compile_sdk.parent.parent,
@@ -211,6 +208,8 @@ def run(argv, cwd, env=None, log=None):
         result = subprocess.run(argv, cwd=cwd, env=env)
     else:
         print("yoko: %s" % log, flush=True)
+        if log.is_file():
+            log.replace(log.with_suffix(".previous.log"))
         with log.open("wb") as stream:
             result = subprocess.run(argv, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT)
     if result.returncode in (-2, 130):
@@ -285,7 +284,10 @@ def build_slice(engine, slice_name, args):
     if changed:
         print("yoko: wrote %s" % (out_dir / "args.gn"))
     # ninja regenerates its graph when a tracked BUILD.gn or gni changes
-    if changed or args.gen_only or not (out_dir / "build.ninja").is_file():
+    # a failed gn gen can leave the old ninja graph beside the new args
+    pending = out_dir / ".yoko-gn-pending"
+    if changed or args.gen_only or pending.exists() or not (out_dir / "build.ninja").is_file():
+        pending.touch()
         run(
             [
                 engine.gn,
@@ -295,7 +297,9 @@ def build_slice(engine, slice_name, args):
                 "--root-pattern=//yoko_ios:*",
             ],
             cwd=engine.src,
+            log=engine.work / ("gn-%s.log" % slice_name),
         )
+        pending.unlink()
     if args.gen_only:
         return
 
@@ -309,10 +313,10 @@ def build_slice(engine, slice_name, args):
     if args.check:
         command.append("-n")
     # meow buffers step output until the command exits
-    log = None
-    if args.engines:
-        prefix = "plan" if args.check else "engine"
-        log = engine.work / ("%s-%s.log" % (prefix, slice_name))
+    prefix = "engine" if args.engines else "link"
+    if args.check:
+        prefix = "plan"
+    log = engine.work / ("%s-%s.log" % (prefix, slice_name))
     run(command, cwd=engine.src, env=ninja_env(engine), log=log)
     if not args.engines:
         collect(engine, out_dir, slice_name)

@@ -32,8 +32,6 @@ enable_precompiled_headers = false
 # every framework a weak link and turns on the legacy runtime guards, as on
 # the armv7 slice. arm64 has native TLS, so emulated TLS stays off.
 ios_deployment_target = "9.0"
-ios_link_deployment_target = "7.0"
-ios_emulated_tls = false
 use_system_xcode = true
 ios_enable_code_signing = false
 ios_sdk_path = "@YOKO_SDK@"
@@ -51,7 +49,6 @@ xcode_version_verbatim = "@YOKO_XCODE_VERSION@"
 xcode_build = "@YOKO_XCODE_BUILD@"
 machine_os_build = "@YOKO_MACHINE_OS_BUILD@"
 use_clang_modules = false
-ios_crt_dir = "@YOKO_CRT_DIR@"
 
 # one process, no BrowserEngineKit. the content shell links yoko's own shell
 # source set into the executable; no upstream iOS application or delegate is
@@ -84,7 +81,6 @@ enable_printing = false
 media_use_ffmpeg = true
 proprietary_codecs = true
 ffmpeg_branding = "Chrome"
-media_decode_h264_video_only = true
 
 # ANGLE's OpenGL ES backend is the renderer here too; the patch series selects
 # it where Metal is absent.

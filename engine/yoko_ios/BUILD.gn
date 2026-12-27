@@ -6,6 +6,7 @@ declare_args() {
   # The functions in the order the linker is to lay them out, empty by
   # default. tools/engine/order.py produces a file from a profiled build.
   yoko_order_file = ""
+  yoko_startup_object = ""
 }
 
 config("yoko_legacy") {
@@ -207,9 +208,10 @@ executable("yoko") {
     "//third_party/icu:icudata",
   ]
   ldflags = []
+  inputs = []
   if (current_cpu == "arm") {
     # the 5.1 SDK omits these exports, so dyld would require them in the flat namespace
-    inputs = [
+    inputs += [
       "compat/AVFoundation.tbd",
       "compat/CoreBluetooth.tbd",
       "compat/CoreTelephony.tbd",
@@ -219,8 +221,13 @@ executable("yoko") {
     foreach(stub, inputs) {
       ldflags += [ "-Wl,-weak_library," + rebase_path(stub, root_build_dir) ]
     }
+    # armv7 starts through crt1.3.1.o, arm64 uses LC_MAIN
+    assert(yoko_startup_object != "")
+    inputs += [ yoko_startup_object ]
+    lib_dirs = [ get_path_info(yoko_startup_object, "dir") ]
   }
   if (yoko_order_file != "") {
+    inputs += [ yoko_order_file ]
     ldflags += [ "-Wl,-order_file," + yoko_order_file ]
   }
 }

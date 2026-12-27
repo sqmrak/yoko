@@ -1,7 +1,7 @@
 diff --git a/build/BUILD.gn b/build/BUILD.gn
 --- a/build/BUILD.gn
 +++ b/build/BUILD.gn
-@@ -56,9 +56,26 @@
+@@ -56,9 +56,25 @@
    flags += [ "ENABLE_BUILTIN_SEARCH_PROVIDER_ASSETS=$enable_builtin_search_provider_assets" ]
  }
  
@@ -11,14 +11,13 @@ diff --git a/build/BUILD.gn b/build/BUILD.gn
    header = "blink_buildflags.h"
 -  flags = [ "USE_BLINK=$use_blink" ]
 +
-+  # A single-process iOS embedder that does not use BrowserEngineKit.
 +  _ios_environment_kit = is_ios && use_blink && ios_use_browser_engine_kit
 +
 +  # True when the image is linked for an older iOS than the code is compiled
 +  # for; code newer than the link floor must be checked at run time.
 +  _ios_legacy_runtime = false
 +  if (is_ios) {
-+    _ios_legacy_runtime = ios_link_deployment_target != ios_deployment_target
++    _ios_legacy_runtime = ios_runtime_version != ios_deployment_target
 +  }
 +
 +  flags = [
@@ -122,14 +121,14 @@ diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 -      ios_deployment_target != "14.0") {
 +  ldflags = [
 +    "-target",
-+    "$triplet_cpu-$triplet_os$ios_link_deployment_target$triplet_environment",
++    "$triplet_cpu-$triplet_os$ios_runtime_version$triplet_environment",
 +  ]
 +
-+  if (ios_emulated_tls) {
++  if (current_cpu == "arm" && ios_runtime_version != ios_deployment_target) {
 +    cflags += [ "-femulated-tls" ]
 +  }
 +
-+  if (ios_link_deployment_target != ios_deployment_target) {
++  if (ios_runtime_version != ios_deployment_target) {
 +    # The system C++ runtime below iOS 11 has no aligned operator new; the
 +    # build's libc++ does.
 +    cflags_cc = [ "-faligned-allocation" ]
@@ -137,12 +136,12 @@ diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 +
 +    # Use the Objective-C runtime of the link floor: older libobjc lacks the
 +    # allocation and optimized property setters of newer runtimes.
-+    cflags_objc = [ "-fobjc-runtime=ios-$ios_link_deployment_target" ]
-+    cflags_objcc += [ "-fobjc-runtime=ios-$ios_link_deployment_target" ]
++    cflags_objc = [ "-fobjc-runtime=ios-$ios_runtime_version" ]
++    cflags_objcc += [ "-fobjc-runtime=ios-$ios_runtime_version" ]
 +
 +    # Before iOS 6 dispatch objects are not Objective-C objects.
-+    if (ios_link_deployment_target == "5.0" ||
-+        ios_link_deployment_target == "5.1") {
++    if (ios_runtime_version == "5.0" ||
++        ios_runtime_version == "5.1") {
 +      defines += [ "OS_OBJECT_USE_OBJC=0" ]
 +    }
 +  }
@@ -155,17 +154,17 @@ diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 +
 +  # Chained fixups need a dyld newer than the link floor and do not exist on
 +  # 32-bit ARM.
-+  if (ios_link_deployment_target != "11.0" &&
-+      ios_link_deployment_target != "12.0" &&
-+      ios_link_deployment_target != "13.0" &&
-+      ios_link_deployment_target != "13.4" &&
-+      ios_link_deployment_target != "14.0" &&
-+      ios_link_deployment_target == ios_deployment_target &&
++  if (ios_runtime_version != "11.0" &&
++      ios_runtime_version != "12.0" &&
++      ios_runtime_version != "13.0" &&
++      ios_runtime_version != "13.4" &&
++      ios_runtime_version != "14.0" &&
++      ios_runtime_version == ios_deployment_target &&
 +      current_cpu != "arm") {
      ldflags += [ "-Wl,-fixup_chains" ]
    }
  
-@@ -138,13 +173,36 @@
+@@ -138,7 +173,25 @@
      ]
    }
  
@@ -183,7 +182,7 @@ diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 +  # the older system lacks as a load-time requirement. The driver turns each
 +  # framework into a weak link; the symbols then resolve to null on the old
 +  # system and the embedder checks them.
-+  if (ios_link_deployment_target != ios_deployment_target) {
++  if (ios_runtime_version != ios_deployment_target) {
 +    _link_flags += [ "-Wcrl,legacy_weak_frameworks" ]
 +  }
 +
@@ -192,35 +191,22 @@ diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 -  ldflags = common_flags
 +  ldflags = _link_flags
  }
- 
- config("ios_executable_flags") {
-   ldflags = []
-+
-+  # crt1.3.1.o is the start-up object of an executable older than iOS 6.
-+  if (ios_crt_dir != "") {
-+    lib_dirs = [ ios_crt_dir ]
-+  }
- 
-   # On "catalyst", the bundle structure is different (uses the same structure
-   # as a regular macOS app), so an additional -rpath is required.
 diff --git a/build/config/ios/ios_sdk.gni b/build/config/ios/ios_sdk.gni
 --- a/build/config/ios/ios_sdk.gni
 +++ b/build/config/ios/ios_sdk.gni
-@@ -17,6 +17,13 @@
+@@ -17,6 +17,11 @@
    # value of target_environment.
    ios_bin_path = ""
    ios_sdk_path = ""
 +  # SDK build number when ios_sdk_path names an SDK outside Xcode.
 +  ios_sdk_build = ""
-+  # A start-up object directory holding crt1.3.1.o for images older than iOS 6.
-+  ios_crt_dir = ""
 +  # SDK whose stubs are linked against; empty: the compile SDK. Its $ld$
 +  # directives put a symbol where the oldest supported iOS has it.
 +  ios_link_sdk_path = ""
    ios_sdk_name = ""
    ios_sdk_version = ""
    ios_sdk_platform = ""
-@@ -138,6 +145,8 @@
+@@ -138,6 +143,8 @@
    } else {
      ios_platform_build = ios_sdk_build
    }
@@ -232,34 +218,28 @@ diff --git a/build/config/ios/ios_sdk.gni b/build/config/ios/ios_sdk.gni
 diff --git a/build/config/ios/ios_sdk_overrides.gni b/build/config/ios/ios_sdk_overrides.gni
 --- a/build/config/ios/ios_sdk_overrides.gni
 +++ b/build/config/ios/ios_sdk_overrides.gni
-@@ -15,10 +15,25 @@
+@@ -15,10 +15,22 @@
    } else {
      ios_deployment_target = "18.0"
    }
-+
-+  # Oldest iOS the linked image declares. Empty: the compile target. A host
-+  # clang cannot target 32-bit ARM below iOS 9, so build for 9 and link for 5.
-+  ios_link_deployment_target = ""
-+
-+  # Put thread_local in pthread keys instead of dyld's thread-local storage.
-+  ios_emulated_tls = false
  }
  
--# Always assert that ios_deployment_target is used on non-iOS platforms to
--# prevent unused args warnings.
-+if (ios_link_deployment_target == "") {
-+  ios_link_deployment_target = ios_deployment_target
++# the compiler targets iOS 9 for thread_local, while dyld and libobjc
++# need the minimum version of the slice that will load the image
++ios_runtime_version = ios_deployment_target
++if (is_ios && target_environment == "device" && use_blink &&
++    !ios_use_browser_engine_kit) {
++  if (current_cpu == "arm") {
++    ios_runtime_version = "5.0"
++  } else if (current_cpu == "arm64") {
++    ios_runtime_version = "7.0"
++  }
 +}
 +
-+# Always assert the args are used on non-iOS platforms to prevent unused args
-+# warnings.
+ # Always assert that ios_deployment_target is used on non-iOS platforms to
+ # prevent unused args warnings.
  if (!is_ios) {
--  not_needed([ "ios_deployment_target" ])
-+  not_needed([
-+    "ios_deployment_target",
-+    "ios_link_deployment_target",
-+    "ios_emulated_tls",
-+  ])
+   not_needed([ "ios_deployment_target" ])
  }
 diff --git a/build/config/rust.gni b/build/config/rust.gni
 --- a/build/config/rust.gni

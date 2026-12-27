@@ -39,7 +39,6 @@ COMMON = {
     "media_use_ffmpeg": "true",
     "proprietary_codecs": "true",
     "ffmpeg_branding": '"Chrome"',
-    "media_decode_h264_video_only": "true",
     "angle_enable_gl": "true",
     "chrome_root_store_only": "true",
     "base_test_trace_processor": "false",
@@ -52,21 +51,17 @@ COMMON = {
     "rtc_disable_trace_events": "true",
     "ios_sdk_path": '"@YOKO_SDK@"',
     "ios_link_sdk_path": '"@YOKO_LINK_SDK@"',
-    "ios_crt_dir": '"@YOKO_CRT_DIR@"',
 }
 SLICES = {
     "armv7": {
         "target_cpu": '"arm"',
         "ios_deployment_target": '"9.0"',
-        "ios_link_deployment_target": '"5.0"',
-        "ios_emulated_tls": "true",
+        "yoko_startup_object": '"@YOKO_CRT_DIR@/crt1.3.1.o"',
         "arm_float_abi": '"softfp"',
     },
     "arm64": {
         "target_cpu": '"arm64"',
         "ios_deployment_target": '"9.0"',
-        "ios_link_deployment_target": '"7.0"',
-        "ios_emulated_tls": "false",
     },
 }
 # PGO and ordering need their own explicit modes. the remaining names are

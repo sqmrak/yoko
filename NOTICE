@@ -8,6 +8,12 @@ See LICENSE.
 Chromium is licensed under a BSD-style license. Its license and copyright
 notices are distributed with the Chromium source this project fetches.
 
+Parts of the Chromium patches in patches/ios are adapted from Venetium-iOS (aislop)
+(https://github.com/Computershik73/Venetium-iOS), licensed under the
+GNU General Public License, version 3. The initial upstream commit credits
+Claude Opus 5.5 as a co-author. Later commits credit Claude Opus 5.6
+as a co-author.
+
 The ad-blocking rule parser and host list in engine/yoko_ios/core/yk_filter.c
 and engine/yoko_ios/core/yk_blocklist.c are adapted from the yozora browser's
 ad blocker, also under the GNU General Public License, version 3.
