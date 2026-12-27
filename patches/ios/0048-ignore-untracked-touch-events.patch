@@ -64,7 +64,7 @@ diff --git a/components/input/web_input_event_builders_ios.mm b/components/input
 +  }
 +
    UIKeyModifierFlags flags = 0;
-   // UIEvent.modifierFlags is iOS 13.4's.
+   // older UIEvent instances cannot report hardware key modifiers
    if (@available(iOS 13.4, *)) {
 @@ -336,9 +346,6 @@
    result.unique_touch_event_id = ui::GetNextTouchEventId();
