@@ -1,0 +1,11 @@
+diff --git a/net/extras/sqlite/sqlite_persistent_shared_dictionary_store.cc b/net/extras/sqlite/sqlite_persistent_shared_dictionary_store.cc
+--- a/net/extras/sqlite/sqlite_persistent_shared_dictionary_store.cc
++++ b/net/extras/sqlite/sqlite_persistent_shared_dictionary_store.cc
+@@ -980,6 +980,7 @@
+   }
+ 
+   std::vector<SharedDictionaryUsageInfo> result;
++  result.reserve(result_map.size());
+   for (auto& it : result_map) {
+     result.push_back(std::move(it.second));
+   }
