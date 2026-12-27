@@ -1,0 +1,19 @@
+diff --git a/third_party/blink/renderer/core/css/style_rule.cc b/third_party/blink/renderer/core/css/style_rule.cc
+--- a/third_party/blink/renderer/core/css/style_rule.cc
++++ b/third_party/blink/renderer/core/css/style_rule.cc
+@@ -589,6 +589,7 @@
+     StyleRule* new_parent,
+     const MixinParameterBindings* mixin_parameter_bindings) {
+   HeapVector<Member<StyleRuleBase>> result;
++  result.reserve(old_rules.size());
+   for (StyleRuleBase* old_rule : old_rules) {
+     result.push_back(old_rule->Clone(new_parent, mixin_parameter_bindings));
+   }
+@@ -984,6 +985,7 @@
+ 
+ Vector<String> StyleRuleLayerStatement::GetNamesAsStrings() const {
+   Vector<String> result;
++  result.reserve(names_.size());
+   for (const auto& name : names_) {
+     result.push_back(LayerNameAsString(name));
+   }
