@@ -125,3 +125,4 @@ f8ac292c3644335297c9d6272efdfe5f01fbb505e5531cbd5677cf3f27b1adb8  0126-release-d
 27a0f667ed2f9fecb1f7e22f1ea79b62fdbab12415aec6ad029eded0d1884d50  0128-stop-ios-callbacks-after-widget-destruction.patch
 3e5a9c1a60b05812ea1e8badbf463a17caf28f055e6cc58aa6d668f77090386a  0129-reset-ios-touch-origin-after-multitouch.patch
 8da7032f7318d0feafc7cac3bf2d74be6a7a3c892317b6fb4c7dc03d35acd5bd  0130-append-text-range-quads-in-place.patch
+f32a1aa5b44c14357af30765f72985ed079bcd1003bcba7e28e6933a6a394609  0131-reuse-range-start-node.patch

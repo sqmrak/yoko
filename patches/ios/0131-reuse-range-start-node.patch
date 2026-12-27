@@ -1,0 +1,24 @@
+diff --git a/third_party/blink/renderer/core/dom/range.cc b/third_party/blink/renderer/core/dom/range.cc
+--- a/third_party/blink/renderer/core/dom/range.cc
++++ b/third_party/blink/renderer/core/dom/range.cc
+@@ -1690,9 +1690,10 @@
+   Node* end_container = &end_.Container();
+   Node* stop_node = PastLastNode();
+ 
++  Node* first_node = FirstNode();
+   // Stores the elements selected by the range.
+   HeapHashSet<Member<const Node>> selected_elements;
+-  for (Node* node = FirstNode(); node && node != stop_node;
++  for (Node* node = first_node; node && node != stop_node;
+        node = NodeTraversal::Next(*node)) {
+     if (!node->IsElementNode())
+       continue;
+@@ -1705,7 +1706,7 @@
+     }
+   }
+ 
+-  for (const Node* node = FirstNode(); node && node != stop_node;
++  for (const Node* node = first_node; node && node != stop_node;
+        node = NodeTraversal::Next(*node)) {
+     auto* element_node = DynamicTo<Element>(node);
+     if (element_node) {
