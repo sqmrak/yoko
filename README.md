@@ -31,7 +31,8 @@ for signing, installation paths and the checks before packaging.
 - find text, change the zoom, ask for a desktop site or turn off the blocker
   for one site. the site menu remembers the choice
 - pause a download, preview the saved file or hand it to another app
-- choose a light, dark or black theme and an interface in English, Russian,
+- choose a modern theme or the classic light and dark themes on ios 5 through 7
+- use the interface in English, Russian,
   Japanese or Simplified Chinese. page languages follow the system
 - open developer settings for the frame and memory counters, logs, JIT and
   hardware graphics
