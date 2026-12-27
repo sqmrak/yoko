@@ -9,7 +9,10 @@ JIT enabled and the system must accept executable memory.
 `yk_startup.cc` reads `YKInterpreterBuild` and the startup files. arm64 probes
 a JIT mapping. armv7 tries an executable mapping and a change of protection
 before trying a fixed JIT region. the probes run in a child because the
-system can terminate a process on access. failure selects `--jitless`.
+system can terminate a process on access. when the sandbox denies fork on
+arm64, yoko checks whether the kernel grants a writable executable MAP_JIT
+page and releases it without running code. a rejected mapping or a failed
+child probe selects `--jitless`.
 
 the process can still die between a successful probe and the first isolate.
 `BeginJitStart` creates `jit-starting` exclusively before V8 commits to

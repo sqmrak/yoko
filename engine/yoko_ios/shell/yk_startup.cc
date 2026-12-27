@@ -229,9 +229,13 @@ int ProbeMadeRwx() {
 
 #endif
 
+void *MapJitPage() {
+    return mmap(nullptr, 16384, PROT_READ | PROT_WRITE | PROT_EXEC,
+                MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+}
+
 int ProbeMappedJit() {
-    void *memory = mmap(nullptr, 16384, PROT_READ | PROT_WRITE | PROT_EXEC,
-                        MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+    void *memory = MapJitPage();
     if (memory == MAP_FAILED)
         return 1;
     WriteCode(memory, 13);
@@ -239,10 +243,12 @@ int ProbeMappedJit() {
 }
 
 /* isolate a rejected executable mapping so a fault cannot trap the browser */
+constexpr int kForkDenied = -4;
+
 int RunProbeInChild(int (*probe)()) {
     pid_t child = fork();
     if (child < 0)
-        return -3;
+        return errno == EPERM || errno == EACCES ? kForkDenied : -3;
     if (child == 0) {
         int result = probe();
         _exit(result & 0x7f);
@@ -271,10 +277,22 @@ int RunProbeInChild(int (*probe)()) {
 CodeMode ProbeCode() {
 #if defined(__arm64__)
     // gin reserves V8 code through MAP_JIT on arm64, even when plain RWX works
-    return RunProbeInChild(&ProbeMappedJit) == 0 ? CodeMode::kJitRegion : CodeMode::kNone;
+    int result = RunProbeInChild(&ProbeMappedJit);
+    if (result != kForkDenied)
+        return result == 0 ? CodeMode::kJitRegion : CodeMode::kNone;
+
+    // the sandbox can deny fork even when dynamic-codesigning permits MAP_JIT
+    void *region = MapJitPage();
+    if (region == MAP_FAILED)
+        return CodeMode::kNone;
+    if (munmap(region, 16384) != 0) {
+        perror("yoko: release JIT probe");
+        return CodeMode::kNone;
+    }
+    return CodeMode::kJitRegion;
 #elif defined(__arm__)
     int mapped = RunProbeInChild(&ProbeMappedRwx);
-    if (mapped == -3)
+    if (mapped == -3 || mapped == kForkDenied)
         return CodeMode::kNone;
     if (mapped == 0 && RunProbeInChild(&ProbeMadeRwx) == 0)
         return CodeMode::kAnywhere;
