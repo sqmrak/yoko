@@ -65,35 +65,33 @@ diff --git a/third_party/icu/source/i18n/timezone.cpp b/third_party/icu/source/i
  #include "unicode/utypes.h"
  #include "unicode/ustring.h"
  #include "uassert.h"
-@@ -506,6 +509,37 @@
+@@ -506,6 +509,35 @@
          hostZone = nullptr;
      }
  
 +#if U_PLATFORM == U_PF_IPHONE
-+    // A zone rule can be stale on an old system while the clock, which the
-+    // user reads, follows the current offset. Trust the current offset over
-+    // the stale rule and name the fixed zone from it when it is whole hours.
-+    if (hostZone != nullptr) {
-+        const time_t now = time(nullptr);
-+        struct tm local;
-+        int32_t raw = 0;
-+        int32_t dst = 0;
-+        UErrorCode status = U_ZERO_ERROR;
-+        hostZone->getOffset(static_cast<UDate>(now) * U_MILLIS_PER_SECOND,
-+                            false, raw, dst, status);
-+        if (U_SUCCESS(status) && localtime_r(&now, &local) != nullptr) {
-+            const int32_t offset =
-+                static_cast<int32_t>(local.tm_gmtoff) * U_MILLIS_PER_SECOND;
-+            if (raw + dst != offset) {
-+                delete hostZone;
-+                hostZone = nullptr;
-+                rawOffset = offset;
-+                if (offset % U_MILLIS_PER_HOUR == 0) {
-+                    char id[20];
-+                    snprintf(id, sizeof(id), "Etc/GMT%+d",
-+                             static_cast<int>(-offset / U_MILLIS_PER_HOUR));
-+                    hostZone = createSystemTimeZone(
-+                        UnicodeString(id, -1, US_INV));
++    // iOS can report an obsolete zone name even when local time is correct
++    const time_t instant = time(nullptr);
++    struct tm civil;
++    if (hostZone && instant != static_cast<time_t>(-1) && localtime_r(&instant, &civil)) {
++        const int64_t localMillis = static_cast<int64_t>(civil.tm_gmtoff) * U_MILLIS_PER_SECOND;
++        UErrorCode error = U_ZERO_ERROR;
++        int32_t standard = 0;
++        int32_t daylight = 0;
++        const UDate utc = static_cast<UDate>(instant) * U_MILLIS_PER_SECOND;
++        hostZone->getOffset(utc, false, standard, daylight, error);
++        if (U_SUCCESS(error) && localMillis != static_cast<int64_t>(standard) + daylight &&
++            localMillis > -U_MILLIS_PER_DAY && localMillis < U_MILLIS_PER_DAY) {
++            // fractional offsets use the fixed zone below with the original host ID
++            rawOffset = static_cast<int32_t>(localMillis);
++            delete hostZone;
++            hostZone = nullptr;
++            if (rawOffset % U_MILLIS_PER_HOUR == 0) {
++                char name[16];
++                const int west = -rawOffset / U_MILLIS_PER_HOUR;
++                const int length = snprintf(name, sizeof(name), "Etc/GMT%+d", west);
++                if (length > 0 && length < static_cast<int>(sizeof(name))) {
++                    hostZone = createSystemTimeZone(UnicodeString(name, length, US_INV));
 +                }
 +            }
 +        }
@@ -110,7 +108,7 @@ diff --git a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp b/third_party/skia
      fInitVariationAxes([this]{
          // Prefer kCTFontVariationAxesAttribute, faster since it doesn't localize axis names.
          SkUniqueCFRef<CTFontDescriptorRef> desc(CTFontCopyFontDescriptor(fFontRef.get()));
-+        // The attribute selector is iOS 11's; its weak address is null below it.
++        // check the weak axis key before reading its value on iOS 10
          SkUniqueCFRef<CFTypeRef> cf(
 -                CTFontDescriptorCopyAttribute(desc.get(), kCTFontVariationAxesAttribute));
 +                &kCTFontVariationAxesAttribute
