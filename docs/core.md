@@ -5,6 +5,32 @@ on the build host and in the app. the C headers use lengths and status
 values. the shell converts between these values, Objective-C objects and
 Chromium types.
 
+## link libyoko
+
+run `meow build libyoko` with the iOS toolchain and both SDKs installed.
+the universal archive is `build/lib/libyoko.a`. for one architecture run
+`meow build yoko-core --slice armv7` or `meow build yoko-core --slice arm64`.
+the thin archives live under `build/lib/armv7/` and `build/lib/arm64/`.
+
+add `engine/yoko_ios/core` to the header search path. link the archive after
+the caller's objects and add `-lsqlite3` for the store. the C headers also
+work in Objective-C and C++. the archive has no UIKit or Chromium objects.
+
+```c
+#include <string.h>
+#include <yoko.h>
+
+int blocked(const char *url, size_t length) {
+    char host[YK_HOST_MAX];
+    if (yk_url_host(url, length, host, sizeof(host)) != 0)
+        return -1;
+    return yk_blocklist_matches(host, strlen(host));
+}
+```
+
+pass the URL length in bytes without the terminator. this checks the
+built-in host list only. use `yk_filter` for custom rules.
+
 ## store
 
 `yk_store_open` returns a handle through its output argument. close it with

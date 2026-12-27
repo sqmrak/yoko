@@ -58,6 +58,12 @@ meow build ipa ipa-filza ipa-trollstore
 go to `build/packages/`. the engine checkout, objects and downloaded tools
 stay under `build/engine/` by default.
 
+## libyoko
+
+`meow build libyoko` builds the [C core](docs/core.md) as a static library
+for armv7 and arm64. use it for URL handling, request filtering and SQLite
+storage without building Chromium. it does not render pages.
+
 ## inside yoko
 
 - [startup and ownership](docs/architecture.md), [interface](docs/ui.md),

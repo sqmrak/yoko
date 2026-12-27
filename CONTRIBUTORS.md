@@ -40,6 +40,17 @@ one slice is enough to work on a screen. before changing an ABI, a weak
 import or a signing rule, check the other slice too. the [package guide](docs/packages.md)
 covers the two deployment targets and the universal executable.
 
+## libyoko
+
+`meow build libyoko` archives the C files in `engine/yoko_ios/core`.
+the browser compiles the same files through the `core` source set in
+`engine/yoko_ios/BUILD.gn`. list new sources there too. keep the public C
+headers in `core/yoko.h` usable without Chromium or UIKit.
+
+run `meow test` for host coverage. link a caller against both slices of
+[libyoko](docs/core.md) when changing the public interface. the store
+test includes the public header and needs SQLite.
+
 ## follow one change
 
 ### a setting
