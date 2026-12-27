@@ -54,6 +54,7 @@ void AppendPageSwitches(std::vector<std::string> &flags, const yk_page_budget &b
         if (!budget.use_rgba4444)
             flags.push_back("--disable-rgba-4444-textures");
     }
+    flags.push_back("--disable-skia-graphite");
     if (software_only) {
         flags.push_back("--disable-gpu");
         flags.push_back("--disable-gpu-compositing");
@@ -63,7 +64,6 @@ void AppendPageSwitches(std::vector<std::string> &flags, const yk_page_budget &b
     flags.insert(flags.end(), {
         "--enable-gpu-rasterization",
         "--ignore-gpu-blocklist",
-        "--disable-skia-graphite",
         "--disable-gpu-memory-buffer-video-frames",
         "--disable-gpu-memory-buffer-compositor-resources",
     });
