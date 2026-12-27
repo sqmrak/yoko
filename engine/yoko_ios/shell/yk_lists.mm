@@ -436,12 +436,15 @@ static NSString *const YKAboutTesters =
     YKTheme *theme = self.theme;
     for (UIView *row in @[_source, _channel, _engine, _testers]) {
         row.backgroundColor = theme.surface;
+        row.layer.cornerRadius = theme.isClassic ? 8 : 16;
         ((UILabel *)[row viewWithTag:2]).textColor = [row isKindOfClass:[UIButton class]] ? theme.accent : theme.text;
         ((UILabel *)[row viewWithTag:3]).textColor = theme.secondaryText;
     }
+    _card.layer.cornerRadius = theme.isClassic ? 9 : 20;
     _card.backgroundColor = theme.surface;
     _card.layer.borderColor = theme.divider.CGColor;
     _name.textColor = theme.text;
+    _version.layer.cornerRadius = theme.isClassic ? 5 : 14;
     _version.textColor = theme.accent;
     _version.backgroundColor = theme.surfaceHigh;
     _details.textColor = theme.secondaryText;
@@ -566,6 +569,7 @@ static NSInteger LogLevel(NSString *line) {
 - (void)applyTheme {
     [super applyTheme];
     YKTheme *theme = self.theme;
+    _card.layer.cornerRadius = theme.isClassic ? 9 : 20;
     _card.backgroundColor = theme.surface;
     _table.backgroundColor = theme.surface;
     _summary.textColor = theme.text;
@@ -577,6 +581,7 @@ static NSInteger LogLevel(NSString *line) {
         UIButton *button = (UIButton *)[_card viewWithTag:10 + i];
         BOOL active = i == _run || i == 4 + _level;
         button.selected = active;
+        button.layer.cornerRadius = theme.isClassic ? 5 : 16;
         button.backgroundColor = active ? theme.accent : theme.surfaceHigh;
         [button setTitleColor:active ? theme.accentText : theme.text forState:UIControlStateNormal];
     }
