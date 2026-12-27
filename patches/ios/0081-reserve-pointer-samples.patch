@@ -1,0 +1,35 @@
+diff --git a/third_party/blink/renderer/core/input/pointer_event_manager.cc b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+--- a/third_party/blink/renderer/core/input/pointer_event_manager.cc
++++ b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+@@ -969,11 +969,13 @@
+ 
+   const WebPointerEvent web_pointer_event(event_type, mouse_event);
+   Vector<WebPointerEvent> pointer_coalesced_events;
++  pointer_coalesced_events.reserve(coalesced_events.size());
+   for (const WebMouseEvent& e : coalesced_events)
+-    pointer_coalesced_events.push_back(WebPointerEvent(event_type, e));
++    pointer_coalesced_events.emplace_back(event_type, e);
+   Vector<WebPointerEvent> pointer_predicted_events;
++  pointer_predicted_events.reserve(predicted_events.size());
+   for (const WebMouseEvent& e : predicted_events)
+-    pointer_predicted_events.push_back(WebPointerEvent(event_type, e));
++    pointer_predicted_events.emplace_back(event_type, e);
+ 
+   PointerEvent* pointer_event = pointer_event_factory_->Create(
+       web_pointer_event, pointer_coalesced_events, pointer_predicted_events,
+@@ -1109,11 +1111,13 @@
+ 
+   const WebPointerEvent web_pointer_event(event_type, mouse_event);
+   Vector<WebPointerEvent> pointer_coalesced_events;
++  pointer_coalesced_events.reserve(coalesced_events.size());
+   for (const WebMouseEvent& e : coalesced_events)
+-    pointer_coalesced_events.push_back(WebPointerEvent(event_type, e));
++    pointer_coalesced_events.emplace_back(event_type, e);
+   Vector<WebPointerEvent> pointer_predicted_events;
++  pointer_predicted_events.reserve(predicted_events.size());
+   for (const WebMouseEvent& e : predicted_events)
+-    pointer_predicted_events.push_back(WebPointerEvent(event_type, e));
++    pointer_predicted_events.emplace_back(event_type, e);
+ 
+   // Fetch the last_mouse_position for creating MouseEvent before
+   // pointer_event_factory updates it.

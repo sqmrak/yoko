@@ -78,3 +78,4 @@ af51cfe3d0c3d23a3e83f5a2cd47269afe45983ae897deecd02b4ac6d5b14ab4  0072-reuse-htm
 b36a39de2563183443611f724034234cd014639480093eb842c44e5d2b02713d  0078-reserve-transition-name-pairs.patch
 4836dbf20380bb9153c4ad1f52fac91fbad3192d6fa0a8da09196d8bb144b9b1  0079-reserve-viewport-listener-snapshot.patch
 f082131f59384e3e900513a914936fa0b946778ab1fefc568600a17d824136f6  0080-reserve-cloned-css-rules-and-layers.patch
+88bc15b18a6f5703962ab15c88a3c63085ca619b1bc6bc2f4415f1d5ed2ae2b4  0081-reserve-pointer-samples.patch
