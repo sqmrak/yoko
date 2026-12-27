@@ -1,0 +1,24 @@
+diff --git a/build/config/compiler/BUILD.gn b/build/config/compiler/BUILD.gn
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -817,11 +817,15 @@
+       # usage in crbug.com/1038040. Note this will increase build time in
+       # Chrome OS.
+ 
+-      # In ThinLTO builds, we run at most one link process at a time,
+-      # and let it use all cores.
+-      # TODO(thakis): Check if '=0' (that is, number of cores, instead
+-      # of "all" which means number of hardware threads) is faster.
+-      ldflags += [ "-Wl,--thinlto-jobs=all" ]
++      if (is_ios && host_os == "linux") {
++        # ninja's job limit does not cover the linker backend threads
++        ldflags += [
++          "-Wl,--threads=2",
++          "-Wl,--thinlto-jobs=2",
++        ]
++      } else {
++        ldflags += [ "-Wl,--thinlto-jobs=all" ]
++      }
+ 
+       if (is_chromeos) {
+         # ARM was originally set lower than x86 to keep the size
