@@ -1,0 +1,42 @@
+diff --git a/components/viz/service/display/software_renderer.cc b/components/viz/service/display/software_renderer.cc
+--- a/components/viz/service/display/software_renderer.cc
++++ b/components/viz/service/display/software_renderer.cc
+@@ -1031,29 +1031,15 @@
+     const AggregatedRenderPassList& render_passes_in_draw_order,
+     const base::flat_map<AggregatedRenderPassId, RenderPassRequirements>&
+         render_passes_in_frame) {
+-  std::vector<AggregatedRenderPassId> passes_to_delete;
+-  for (const auto& pair : render_pass_bitmaps_) {
+-    auto render_pass_it = render_passes_in_frame.find(pair.first);
+-    if (render_pass_it == render_passes_in_frame.end()) {
+-      passes_to_delete.push_back(pair.first);
+-      continue;
+-    }
+-
+-    gfx::Size required_size = render_pass_it->second.size;
+-    // The RenderPassRequirements have a hint, which is only used for gpu
+-    // compositing so it is ignored here.
+-    const SkBitmap& bitmap = pair.second.bitmap;
+-
+-    bool size_appropriate = bitmap.width() >= required_size.width() &&
+-                            bitmap.height() >= required_size.height();
+-    if (!size_appropriate)
+-      passes_to_delete.push_back(pair.first);
+-  }
+-
+-  // Delete RenderPass bitmaps from the previous frame that will not be used
+-  // again.
+-  for (const AggregatedRenderPassId& id : passes_to_delete)
+-    render_pass_bitmaps_.erase(id);
++  // compact the flat map once instead of moving the remaining bitmaps per erase
++  base::EraseIf(render_pass_bitmaps_, [&](const auto& entry) {
++    auto pass = render_passes_in_frame.find(entry.first);
++    if (pass == render_passes_in_frame.end())
++      return true;
++    const gfx::Size& size = pass->second.size;
++    const SkBitmap& bitmap = entry.second.bitmap;
++    return bitmap.width() < size.width() || bitmap.height() < size.height();
++  });
+ }
+ 
+ void SoftwareRenderer::AllocateRenderPassResourceIfNeeded(
