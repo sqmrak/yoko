@@ -73,7 +73,7 @@
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton | (checked ? UIAccessibilityTraitSelected : 0);
     _label.numberOfLines = 2;
-    _icon.image = YKIcon(_imageName, checked ? _theme.accent : _theme.secondaryText);
+    _icon.image = [_theme icon:_imageName color:checked ? _theme.accent : _theme.secondaryText];
 }
 
 - (void)layoutSubviews {
@@ -154,7 +154,11 @@
 
     _card = [[UIView alloc] initWithFrame:CGRectZero];
     _card.backgroundColor = _theme.surfaceHigh;
-    _card.layer.cornerRadius = 24;
+    _card.layer.cornerRadius = _theme.isClassic ? 9 : 24;
+    if (_theme.isClassic) {
+        _card.layer.borderColor = _theme.divider.CGColor;
+        _card.layer.borderWidth = 1;
+    }
     _card.clipsToBounds = YES;
     [self addSubview:_card];
 
@@ -177,9 +181,9 @@
             button.accessibilityLabel = [labels objectAtIndex:i];
             button.enabled = i == 0 ? tab.canGoBack : i == 1 ? tab.canGoForward : hasPage;
             button.backgroundColor = _theme.background;
-            button.layer.cornerRadius = 24;
+            [_theme styleKey:button radius:24];
             button.alpha = button.enabled ? 1 : 0.38;
-            [button setImage:YKIcon([icons objectAtIndex:i], _theme.text) forState:UIControlStateNormal];
+            [button setImage:[_theme icon:[icons objectAtIndex:i] color:_theme.text] forState:UIControlStateNormal];
             [button addTarget:self action:@selector(quick:) forControlEvents:UIControlEventTouchUpInside];
             [_actions addSubview:button];
         }
@@ -394,7 +398,7 @@
     UIScrollView *sheet = [[[UIScrollView alloc] initWithFrame:CGRectZero] autorelease];
     panel->_sheet = sheet;
     sheet.backgroundColor = theme.background;
-    sheet.layer.cornerRadius = 20;
+    sheet.layer.cornerRadius = theme.isClassic ? 9 : 20;
     [panel addSubview:sheet];
     UIButton *heading = [UIButton buttonWithType:UIButtonTypeCustom];
     panel->_heading = heading;
