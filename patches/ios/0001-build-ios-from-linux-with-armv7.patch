@@ -492,9 +492,9 @@ diff --git a/build/toolchain/apple/toolchain.gni b/build/toolchain/apple/toolcha
        # appropriate binary if there are multiple installs.
        nm = "${prefix}llvm-nm"
        otool = "${prefix}llvm-otool"
-+      if (!toolchain_uses_lld) {
-+        # The clang package has no llvm-otool; the cctools install with ld64
-+        # has otool beside it.
++      if (toolchain_args.current_os == "ios" || !toolchain_uses_lld) {
++        # Chromium clang has no llvm-otool for the dylib export table
++        # both iOS linkers can use the otool shipped with cctools
 +        otool = invoker.bin_path + "otool"
 +      }
  
