@@ -550,7 +550,7 @@ def ensure_link_sdk(engine, paths, dry):
             "%s is missing; set YOKO_LINK_SDK_BASE_%s to an installed theos SDK"
             % (base, paths.name.upper())
         )
-    if not engine.compile_sdk.is_dir():
+    if not dry and not engine.compile_sdk.is_dir():
         raise SetupError("%s is missing" % engine.compile_sdk)
     explicit = bool(os.environ.get("YOKO_LINK_SDK_%s" % paths.name.upper()))
     state = link_sdk_state(link_sdk)
