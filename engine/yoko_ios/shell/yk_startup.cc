@@ -26,8 +26,6 @@
 #include <utility>
 #include <vector>
 
-extern "C" int ContentAppMain(int argc, const char **argv);
-
 namespace {
 
 const char *kEnabledFeatures =
@@ -331,7 +329,7 @@ void RotateLogs(const std::string &data) {
 
 }  // namespace
 
-int YokoRun(int argc, char **argv, bool interpreter_only) {
+int YokoRun(int argc, char **argv, bool interpreter_only, YokoEntry entry) {
     std::string exe = ExecutablePath(argv[0]);
     std::string home = HomeDirectory();
     std::string data = DataDirectory(exe, home);
@@ -410,7 +408,7 @@ int YokoRun(int argc, char **argv, bool interpreter_only) {
         js_flags = yk_arm64_v8_flags(memory, cores);
 #endif
     // local flags must not override jitless or the fixed armv7 code region
-    if (mode != CodeMode::kAnywhere)
+    if (!interpreter_only && mode != CodeMode::kAnywhere)
         ReadFlags(data + "/flags", &switches);
     if (!js_flags.empty())
         switches.push_back("--js-flags=" + js_flags);
@@ -425,6 +423,5 @@ int YokoRun(int argc, char **argv, bool interpreter_only) {
     for (const std::string &sw : switches)
         arguments.push_back(sw.c_str());
     arguments.push_back(nullptr);
-    return ContentAppMain(static_cast<int>(arguments.size()) - 1,
-                          arguments.data());
+    return entry(static_cast<int>(arguments.size()) - 1, arguments.data());
 }

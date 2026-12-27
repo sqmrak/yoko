@@ -6,6 +6,8 @@
 #include "base/apple/bundle_locations.h"
 #include "yoko_ios/shell/yk_startup.h"
 
+extern "C" int ContentAppMain(int argc, const char **argv);
+
 static bool HasEngineData(NSBundle *bundle) {
     return [bundle pathForResource:@"content_shell" ofType:@"pak"] &&
            [bundle pathForResource:@"icudtl" ofType:@"dat"];
@@ -34,5 +36,5 @@ int main(int argc, char **argv) {
             }
         }
     }
-    return YokoRun(argc, argv, hosted);
+    return YokoRun(argc, argv, hosted, ContentAppMain);
 }

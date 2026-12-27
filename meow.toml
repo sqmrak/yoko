@@ -417,3 +417,17 @@ files = ["engine/yoko_ios/core/*.c"]
 from = "yoko-core"
 lipo = "${LIPO}"
 output = "build/lib/libyoko.a"
+
+[step.web-armv7]
+run = [["python3", "-B", "tools/engine/build.py", "--web", "--slice", "armv7"]]
+needs = ["engine-armv7"]
+inputs = ["${ENGINE_WORK}/optimized/armv7.*", "args/ios-armv7.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
+outputs = ["build/lib/web/armv7/libyoko.dylib", "build/lib/web/armv7/YKWebView.h", "build/lib/web/armv7/content_shell.pak", "build/lib/web/armv7/icudtl.dat"]
+env = { YOKO_ORDER_FILE_ARMV7 = "${YOKO_ORDER_FILE_ARMV7:-${YOKO_ORDER_FILE:-${ENGINE_WORK}/optimized/armv7.order}}", YOKO_PGO_PROFILE_ARMV7 = "${YOKO_PGO_PROFILE_ARMV7:-${YOKO_PGO_PROFILE:-${ENGINE_WORK}/optimized/armv7.profdata}}", YOKO_PGO = "${YOKO_PGO:-off}", YOKO_ORDER = "${YOKO_ORDER:-off}", YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+[step.web-arm64]
+run = [["python3", "-B", "tools/engine/build.py", "--web", "--slice", "arm64"]]
+needs = ["engine-arm64"]
+inputs = ["${ENGINE_WORK}/optimized/arm64.*", "args/ios-arm64.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
+outputs = ["build/lib/web/arm64/libyoko.dylib", "build/lib/web/arm64/YKWebView.h", "build/lib/web/arm64/content_shell.pak", "build/lib/web/arm64/icudtl.dat"]
+env = { YOKO_ORDER_FILE_ARM64 = "${YOKO_ORDER_FILE_ARM64:-${YOKO_ORDER_FILE:-${ENGINE_WORK}/optimized/arm64.order}}", YOKO_PGO_PROFILE_ARM64 = "${YOKO_PGO_PROFILE_ARM64:-${YOKO_PGO_PROFILE:-${ENGINE_WORK}/optimized/arm64.profdata}}", YOKO_PGO = "${YOKO_PGO:-off}", YOKO_ORDER = "${YOKO_ORDER:-off}", YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }

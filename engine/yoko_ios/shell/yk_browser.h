@@ -47,6 +47,7 @@ void YKPlayLaunch(void);
 @interface YKBrowserController : UIViewController
 
 + (YKBrowserController *)sharedController;
++ (void)useHostWindow;
 
 @property(nonatomic, readonly, retain) UIWindow *window;
 @property(nonatomic, readonly, copy) NSArray *tabs;

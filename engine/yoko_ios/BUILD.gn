@@ -127,8 +127,6 @@ source_set("shell") {
     "shell/yk_ad_block.h",
     "shell/yk_app_icon.h",
     "shell/yk_app_icon.m",
-    "shell/yk_application.mm",
-    "shell/yk_main.mm",
     "shell/yk_startup.h",
     "shell/yk_blink_time.h",
     "core/yk_address.h",
@@ -191,45 +189,67 @@ source_set("shell") {
   testonly = true
 }
 
-executable("yoko") {
-  sources = [
-    "//content/shell/app/shell_main.cc",
-    "shell/yk_startup.cc",
-  ]
-  output_name = "Yoko"
-  testonly = true
-  deps = [
-    ":compat",
-    ":core",
-    ":shell",
-    "//content/public/app",
-    "//content/public/common",
-    "//content/shell:content_shell_app",
-    "//content/shell:content_shell_lib",
-    "//content/shell:pak",
-    "//third_party/icu:icudata",
-  ]
-  ldflags = []
-  inputs = []
-  if (current_cpu == "arm") {
-    # the 5.1 SDK omits these exports, so dyld would require them in the flat namespace
-    inputs += [
-      "compat/AVFoundation.tbd",
-      "compat/CoreBluetooth.tbd",
-      "compat/CoreTelephony.tbd",
-      "compat/QuartzCore.tbd",
-      "compat/UIKit.tbd",
-    ]
-    foreach(stub, inputs) {
-      ldflags += [ "-Wl,-weak_library," + rebase_path(stub, root_build_dir) ]
-    }
-    # armv7 starts through crt1.3.1.o, arm64 uses LC_MAIN
-    assert(yoko_startup_object != "")
-    inputs += [ yoko_startup_object ]
-    lib_dirs = [ get_path_info(yoko_startup_object, "dir") ]
+foreach(kind, [ "executable", "shared_library" ]) {
+  app = kind == "executable"
+  name = "yoko_web"
+  if (app) {
+    name = "yoko"
   }
-  if (yoko_order_file != "") {
-    inputs += [ yoko_order_file ]
-    ldflags += [ "-Wl,-order_file," + yoko_order_file ]
+  target(kind, name) {
+    testonly = true
+    configs += [ ":yoko_legacy" ]
+    configs -= [ "//build/config/compiler:enable_arc" ]
+    sources = [ "shell/yk_startup.cc" ]
+    ldflags = []
+    if (app) {
+      output_name = "Yoko"
+      sources += [
+        "//content/shell/app/shell_main.cc",
+        "shell/yk_application.mm",
+        "shell/yk_main.mm",
+      ]
+    } else {
+      output_name = "yoko"
+      sources += [
+        "YKWebView.h",
+        "shell/yk_web_view.mm",
+      ]
+      ldflags += [ "-Wl,-install_name,@rpath/libyoko.dylib" ]
+    }
+    deps = [
+      ":compat",
+      ":core",
+      ":shell",
+      "//content/public/app",
+      "//content/public/common",
+      "//content/shell:content_shell_app",
+      "//content/shell:content_shell_lib",
+      "//content/shell:pak",
+      "//third_party/icu:icudata",
+    ]
+    inputs = []
+    if (current_cpu == "arm") {
+      # the 5.1 SDK omits these exports, so dyld would require them in the flat namespace
+      inputs += [
+        "compat/AVFoundation.tbd",
+        "compat/CoreBluetooth.tbd",
+        "compat/CoreTelephony.tbd",
+        "compat/QuartzCore.tbd",
+        "compat/UIKit.tbd",
+      ]
+      foreach(stub, inputs) {
+        ldflags += [ "-Wl,-weak_library," + rebase_path(stub, root_build_dir) ]
+      }
+    }
+    if (app && current_cpu == "arm") {
+      # armv7 starts through crt1.3.1.o, arm64 uses LC_MAIN
+      assert(yoko_startup_object != "")
+      inputs += [ yoko_startup_object ]
+      lib_dirs = [ get_path_info(yoko_startup_object, "dir") ]
+    }
+    if (app && yoko_order_file != "") {
+      inputs += [ yoko_order_file ]
+      ldflags += [ "-Wl,-order_file," + yoko_order_file ]
+    }
   }
 }

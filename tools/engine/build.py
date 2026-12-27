@@ -233,9 +233,10 @@ def ninja_env(engine):
     return env
 
 
-def collect(engine, out_dir, slice_name):
+def collect(engine, out_dir, slice_name, web):
+    binary = "libyoko.dylib" if web else "Yoko"
     required = {
-        "Yoko": out_dir / "Yoko",
+        binary: out_dir / binary,
         "content_shell.pak": out_dir / "content_shell.pak",
         "icudtl.dat": out_dir / "icudtl.dat",
     }
@@ -244,7 +245,7 @@ def collect(engine, out_dir, slice_name):
         raise BuildError(
             "the build did not produce %s in %s" % (", ".join(missing), out_dir)
         )
-    target = engine.artifacts / slice_name
+    target = engine.root / "build/lib/web" / slice_name if web else engine.artifacts / slice_name
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True, exist_ok=True)
@@ -253,12 +254,16 @@ def collect(engine, out_dir, slice_name):
     optional = out_dir / "snapshot_blob.bin"
     if optional.is_file():
         shutil.copy2(optional, target / optional.name)
-    (target / "Yoko").chmod(0o755)
+    if web:
+        shutil.copy2(engine.root / "engine/yoko_ios/YKWebView.h", target)
+    (target / binary).chmod(0o755)
     print("yoko: %s artifacts are in %s" % (slice_name, target), flush=True)
 
 
 def build_slice(engine, slice_name, args):
     target = "yoko_ios:engine" if args.engines else "yoko_ios:yoko"
+    if args.web:
+        target = "yoko_ios:yoko_web"
     check_required(engine, slice_name)
 
     out_dir = engine.src / "out" / ("yoko-%s" % slice_name)
@@ -314,12 +319,14 @@ def build_slice(engine, slice_name, args):
         command.append("-n")
     # meow buffers step output until the command exits
     prefix = "engine" if args.engines else "link"
+    if args.web:
+        prefix = "web"
     if args.check:
         prefix = "plan"
     log = engine.work / ("%s-%s.log" % (prefix, slice_name))
     run(command, cwd=engine.src, env=ninja_env(engine), log=log)
     if not args.engines:
-        collect(engine, out_dir, slice_name)
+        collect(engine, out_dir, slice_name, args.web)
 
 
 def main():
@@ -334,7 +341,10 @@ def main():
         "--gen-only", action="store_true", help="write args.gn and run gn only"
     )
     parser.add_argument("--check", action="store_true", help="plan both engine builds with ninja -n")
+    parser.add_argument("--web", action="store_true", help="link the embedded web view")
     args = parser.parse_args()
+    if args.web and not args.slice:
+        parser.error("--web requires --slice")
     if args.check and (not args.engines or args.dry_run or args.gen_only):
         parser.error("--check requires --engines without --dry-run or --gen-only")
     engine = common.layout()

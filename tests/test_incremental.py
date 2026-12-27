@@ -152,14 +152,29 @@ build ui.o: cc ../../yoko_ios/ui.c
 build Yoko: link engine.o ui.o
 build yoko_ios$:engine: phony engine.o
 build yoko_ios$:yoko: phony Yoko
+rule dylib
+  command = cc -shared $in -o $out
+build libyoko.dylib: dylib engine.o
+build yoko_ios$:yoko_web: phony libyoko.dylib
 """)
         for name in ("content_shell.pak", "icudtl.dat"):
             (self.out / name).write_bytes(b"fixture")
 
-    def compile(self, engines):
-        options = SimpleNamespace(engines=engines, dry_run=False, gen_only=False, check=False)
+    def compile(self, engines, web=False):
+        options = SimpleNamespace(engines=engines, web=web, dry_run=False, gen_only=False, check=False)
         with patch.object(build, "check_required"), patch.object(build, "render_args", return_value="test\n"):
             build.build_slice(self.engine, "arm64", options)
+
+    def test_web_bundle(self):
+        (self.overlay / "YKWebView.h").write_text("@class YKWebView;")
+        self.compile(False, web=True)
+        directory = self.engine.root / "build/lib/web/arm64"
+        self.assertEqual(sorted(p.name for p in directory.iterdir()),
+                         ["YKWebView.h", "content_shell.pak", "icudtl.dat", "libyoko.dylib"])
+        self.assertFalse(self.engine.artifacts.exists())
+        (self.out / "icudtl.dat").unlink()
+        with self.assertRaises(build.BuildError):
+            self.compile(False, web=True)
 
     def test_ui_edit_and_resume(self):
         self.compile(True)

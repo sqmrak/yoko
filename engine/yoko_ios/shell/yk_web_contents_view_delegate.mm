@@ -150,7 +150,7 @@ void ShellWebContentsViewDelegate::ShowContextMenu(
     if (!web_contents_)
         return;
     UIView *view = web_contents_->GetNativeView().Get();
-    if (!view || !view.window)
+    if (!view || !view.window || ![YKBrowserController sharedController])
         return;
     YKContextMenu *menu = [[[YKContextMenu alloc]
         initWithContents:web_contents_ params:params] autorelease];

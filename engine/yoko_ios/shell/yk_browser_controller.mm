@@ -1303,7 +1303,15 @@ static double LaunchSpring(double seconds) {
     content::Shell *_lockedShell;
 }
 
+static BOOL useHostWindow;
+
++ (void)useHostWindow {
+    useHostWindow = YES;
+}
+
 + (YKBrowserController *)sharedController {
+    if (useHostWindow)
+        return nil;
     static YKBrowserController *shared;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
