@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -3462,6 +3462,7 @@
+     return {};
+   }
+   Vector<gfx::RectF> result;
++  result.reserve(quads.size());
+   for (auto& quad : quads) {
+     result.emplace_back(quad.BoundingBox());
+   }
