@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader.cc b/third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader.cc
+--- a/third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader.cc
+@@ -250,6 +250,7 @@
+   has_devtools_request_id_ = request->devtools_request_id.has_value();
+ 
+   std::vector<std::unique_ptr<blink::URLLoaderThrottle>> throttles;
++  throttles.reserve(throttles_.size() + (no_mime_sniffing ? 0u : 1u));
+   for (auto& throttle : throttles_) {
+     throttles.push_back(std::move(throttle));
+   }
