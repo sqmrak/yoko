@@ -1,0 +1,70 @@
+diff --git a/third_party/blink/renderer/core/input/pointer_event_manager.cc b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+--- a/third_party/blink/renderer/core/input/pointer_event_manager.cc
++++ b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+@@ -273,6 +273,11 @@
+       exited_target, original_exited_target_removed, entered_target);
+ }
+ 
++Element* PointerEventManager::ElementUnderPointer(PointerId id) const {
++  auto found = element_under_pointer_.find(id);
++  return found == element_under_pointer_.end() ? nullptr : found->value.Get();
++}
++
+ void PointerEventManager::SetElementUnderPointer(PointerEvent* pointer_event,
+                                                  Element* target) {
+   const PointerId pointer_id = pointer_event->pointerId();
+@@ -281,9 +286,7 @@
+       !original_element_under_pointer_removed_.Contains(pointer_id) ||
+       RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled());
+ 
+-  Element* exited_target = element_under_pointer_.Contains(pointer_id)
+-                               ? element_under_pointer_.at(pointer_id)
+-                               : nullptr;
++  Element* exited_target = ElementUnderPointer(pointer_id);
+   bool original_exited_target_removed =
+       original_element_under_pointer_removed_.Contains(pointer_id);
+ 
+@@ -403,9 +406,7 @@
+   for (auto pointer_event : canceled_pointer_events) {
+     // If we are sending a pointercancel we have sent the pointerevent to some
+     // target before.
+-    Element* target = nullptr;
+-    if (element_under_pointer_.Contains(pointer_event->pointerId()))
+-      target = element_under_pointer_.at(pointer_event->pointerId());
++    Element* target = ElementUnderPointer(pointer_event->pointerId());
+ 
+     DispatchPointerEvent(
+         GetEffectiveTargetForPointerEvent(target, pointer_event->pointerId()),
+@@ -1500,9 +1501,7 @@
+ bool PointerEventManager::IsPointerIdActiveOnFrame(PointerId pointer_id,
+                                                    LocalFrame* frame) const {
+   Element* last_element_receiving_event =
+-      element_under_pointer_.Contains(pointer_id)
+-          ? element_under_pointer_.at(pointer_id)
+-          : nullptr;
++      ElementUnderPointer(pointer_id);
+   return last_element_receiving_event &&
+          last_element_receiving_event->GetDocument().GetFrame() == frame;
+ }
+@@ -1533,9 +1532,7 @@
+     Element* new_target) {
+   PointerId pointer_id =
+       pointer_event_factory_->GetPointerEventId(web_pointer_event);
+-  Element* last_target = element_under_pointer_.Contains(pointer_id)
+-                             ? element_under_pointer_.at(pointer_id)
+-                             : nullptr;
++  Element* last_target = ElementUnderPointer(pointer_id);
+   if (!new_target) {
+     pointer_event_factory_->RemoveLastPosition(pointer_id);
+   } else if (!last_target || new_target->GetDocument().GetFrame() !=
+diff --git a/third_party/blink/renderer/core/input/pointer_event_manager.h b/third_party/blink/renderer/core/input/pointer_event_manager.h
+--- a/third_party/blink/renderer/core/input/pointer_event_manager.h
++++ b/third_party/blink/renderer/core/input/pointer_event_manager.h
+@@ -198,6 +198,7 @@
+                           bool original_exited_target_removed,
+                           EventTarget* entered_target,
+                           PointerEvent*);
++  Element* ElementUnderPointer(PointerId) const;
+   void SetElementUnderPointer(PointerEvent*, Element*);
+ 
+   void HandleRemoveSubtree(Node&, bool include_root);
