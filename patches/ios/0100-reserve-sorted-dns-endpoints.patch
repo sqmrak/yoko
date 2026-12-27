@@ -1,0 +1,11 @@
+diff --git a/net/dns/address_sorter_posix.cc b/net/dns/address_sorter_posix.cc
+--- a/net/dns/address_sorter_posix.cc
++++ b/net/dns/address_sorter_posix.cc
+@@ -328,6 +328,7 @@
+     std::stable_sort(sort_list_.begin(), sort_list_.end(), CompareDestinations);
+ 
+     std::vector<IPEndPoint> sorted_result;
++    sorted_result.reserve(sort_list_.size());
+     for (const auto& info : sort_list_)
+       sorted_result.push_back(info.endpoint);
+ 
