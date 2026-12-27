@@ -136,3 +136,4 @@ c3f93172c050d9f4bbb36eec54e01d51edbd9bdf349b70820e1f309bd936d834  0138-use-inter
 3a11adf42a554c72d80626bf20a03d2cc823a2ef6ad32a618522acca45c8a0a8  0139-yield-between-webcrypto-digest-replies.patch
 4a94dad359c30ed620f1c8698dbacf08dfec3638bd8607fd2a57588c698434bc  0140-align-arm64-partition-pools.patch
 2c3bb0642e2df164f6d20c1838d92904277491e36fa1ed58ac3c67bf3c4f399c  0141-guard-ios-keyboard-callbacks.patch
+8b3b1aa417ad09bf079a1a7fa003f338c82af3bb0aa19086ad256a3baf955209  0142-skip-elf-bti-note-on-ios.patch

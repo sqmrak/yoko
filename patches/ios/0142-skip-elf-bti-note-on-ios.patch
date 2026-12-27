@@ -1,0 +1,15 @@
+diff --git a/v8/BUILD.gn b/v8/BUILD.gn
+--- a/v8/BUILD.gn
++++ b/v8/BUILD.gn
+@@ -1616,8 +1616,9 @@
+   }
+   if (v8_current_cpu == "arm64") {
+     defines += [ "V8_TARGET_ARCH_ARM64" ]
+-    if (current_cpu == "arm64" && v8_control_flow_integrity && is_clang) {
+-      # Mark assembly code as BTI-compatible.
++    # clang crashes writing the ELF BTI note into the iOS Mach-O snapshot
++    if (current_cpu == "arm64" && v8_control_flow_integrity && is_clang &&
++        !is_ios) {
+       asmflags = [ "-mmark-bti-property" ]
+     }
+   }

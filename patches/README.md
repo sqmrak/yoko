@@ -771,6 +771,13 @@ cannot fit the padding for alignment. use the Mach alignment mask for the
 arm64 pool reservation before trying mmap. keep the random first hint and
 the smaller pool sizes if the kernel cannot reserve the requested range.
 
+### 0142-skip-elf-bti-note-on-ios
+
+the arm64 snapshot signs return addresses. the V8 runtime authenticates
+them when walking the stack. keep both on the same control flow setting.
+omit `-mmark-bti-property` for iOS assembly because clang crashes when it
+tries to emit the ELF note into a Mach-O object.
+
 ## known omissions
 
 - EAGL cannot import video planes on systems without the IOSurface binding
