@@ -23,6 +23,43 @@ UIEdgeInsets YKSafeInsets(UIView *view) {
     return insets;
 }
 
+@implementation YKSearchField
+
+// iOS can shrink accessory views to the glyph's intrinsic size
+- (CGRect)leftViewRectForBounds:(CGRect)bounds {
+    return CGRectMake(0, 0, 44, bounds.size.height);
+}
+
+- (CGRect)rightViewRectForBounds:(CGRect)bounds {
+    return CGRectMake(bounds.size.width - 44, 0, 44, bounds.size.height);
+}
+
+- (CGRect)textRectForBounds:(CGRect)bounds {
+    CGFloat left = 44;
+    CGFloat right = self.rightViewMode == UITextFieldViewModeAlways ? 44 : 12;
+    return CGRectMake(left, 0, MAX(0, bounds.size.width - left - right), bounds.size.height);
+}
+
+- (CGRect)editingRectForBounds:(CGRect)bounds {
+    CGFloat right = self.rightView || self.clearButtonMode != UITextFieldViewModeNever ? 44 : 12;
+    return CGRectMake(44, 0, MAX(0, bounds.size.width - 44 - right), bounds.size.height);
+}
+
+- (CGRect)placeholderRectForBounds:(CGRect)bounds {
+    return self.isEditing ? [self editingRectForBounds:bounds] : [self textRectForBounds:bounds];
+}
+
+// iOS 5 has no attributedPlaceholder
+- (void)drawPlaceholderInRect:(CGRect)rect {
+    CGFloat alpha = self.keyboardAppearance == UIKeyboardAppearanceAlert ? 1 : 0.70;
+    [[self.textColor colorWithAlphaComponent:alpha] set];
+    rect.origin.y += floor((rect.size.height - self.font.lineHeight) / 2);
+    [self.placeholder drawInRect:rect withFont:self.font lineBreakMode:NSLineBreakByTruncatingTail
+                       alignment:NSTextAlignmentLeft];
+}
+
+@end
+
 @interface YKNavigationController : UINavigationController
 @end
 

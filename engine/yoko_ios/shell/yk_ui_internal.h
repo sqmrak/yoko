@@ -8,6 +8,9 @@
 @class YKBrowserController;
 
 UIEdgeInsets YKSafeInsets(UIView *view);
+@interface YKSearchField : UITextField
+@end
+
 @interface YKScreenController : UIViewController
 @property(nonatomic, readonly) UIButton *actionButton;
 @property(nonatomic, readonly) UIView *content;
