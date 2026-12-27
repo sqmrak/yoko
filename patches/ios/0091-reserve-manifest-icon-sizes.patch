@@ -1,0 +1,19 @@
+diff --git a/third_party/blink/renderer/modules/manifest/manifest_parser.cc b/third_party/blink/renderer/modules/manifest/manifest_parser.cc
+--- a/third_party/blink/renderer/modules/manifest/manifest_parser.cc
++++ b/third_party/blink/renderer/modules/manifest/manifest_parser.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/modules/manifest/manifest_parser.h"
+ 
++#include "base/numerics/safe_conversions.h"
+ #include <cstddef>
+ #include <memory>
+ #include <optional>
+@@ -1067,6 +1068,7 @@
+   std::vector<gfx::Size> web_sizes =
+       WebIconSizesParser::ParseIconSizes(WebString(*sizes_str));
+   Vector<gfx::Size> sizes;
++  sizes.reserve(base::checked_cast<wtf_size_t>(web_sizes.size()));
+   for (auto& size : web_sizes) {
+     sizes.push_back(size);
+   }
