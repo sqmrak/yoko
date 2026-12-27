@@ -200,6 +200,7 @@ foreach(kind, [ "executable", "shared_library" ]) {
     configs += [ ":yoko_legacy" ]
     configs -= [ "//build/config/compiler:enable_arc" ]
     sources = [ "shell/yk_startup.cc" ]
+    inputs = []
     ldflags = []
     if (app) {
       output_name = "Yoko"
@@ -214,7 +215,12 @@ foreach(kind, [ "executable", "shared_library" ]) {
         "YKWebView.h",
         "shell/yk_web_view.mm",
       ]
-      ldflags += [ "-Wl,-install_name,@rpath/libyoko.dylib" ]
+      # keep Chromium extension entry points out of the host process
+      inputs += [ "web.exports" ]
+      ldflags += [
+        "-Wl,-install_name,@rpath/libyoko.dylib",
+        "-Wl,-exported_symbols_list," + rebase_path("web.exports", root_build_dir),
+      ]
     }
     deps = [
       ":compat",
@@ -227,17 +233,17 @@ foreach(kind, [ "executable", "shared_library" ]) {
       "//content/shell:pak",
       "//third_party/icu:icudata",
     ]
-    inputs = []
     if (current_cpu == "arm") {
       # the 5.1 SDK omits these exports, so dyld would require them in the flat namespace
-      inputs += [
+      stubs = [
         "compat/AVFoundation.tbd",
         "compat/CoreBluetooth.tbd",
         "compat/CoreTelephony.tbd",
         "compat/QuartzCore.tbd",
         "compat/UIKit.tbd",
       ]
-      foreach(stub, inputs) {
+      inputs += stubs
+      foreach(stub, stubs) {
         ldflags += [ "-Wl,-weak_library," + rebase_path(stub, root_build_dir) ]
       }
     }
