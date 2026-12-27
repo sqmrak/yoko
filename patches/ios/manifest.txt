@@ -69,3 +69,4 @@ e6166be7a5972a637bd385b57039261690029df0af6f6b2d6d239247f9b3baef  0067-match-ios
 6116ffc22ce77e5deb24f3609b5df3d96744b85f57fe7f01b01bb55fb414a8e5  0069-avoid-retained-drawables-on-ios6.patch
 fd5448885890848e53f2a3085cd0dfad7d6d1235df69a37fa104970c94cf57be  0070-recover-interrupted-v8-start.patch
 92997a151fde141c2c7b938654478bd5eeddc1009b5b8dbd8abbbd3258b4b8ff  0071-omit-iosurface-dawn-cache-without-dawn.patch
+af51cfe3d0c3d23a3e83f5a2cd47269afe45983ae897deecd02b4ac6d5b14ab4  0072-reuse-html-offset-layout.patch

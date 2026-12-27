@@ -1,0 +1,39 @@
+diff --git a/third_party/blink/renderer/core/html/html_element.cc b/third_party/blink/renderer/core/html/html_element.cc
+--- a/third_party/blink/renderer/core/html/html_element.cc
++++ b/third_party/blink/renderer/core/html/html_element.cc
+@@ -4018,15 +4018,17 @@
+   if (!layout_object)
+     return 0;
+ 
++  // the first layout is current. only shadow-hidden parents need another walk
++  Element* offset_parent = layout_object->OffsetParent();
++  const PhysicalOffset first = layout_object->OffsetPoint(offset_parent);
++  LayoutUnit offset = top ? first.top : first.left;
++  if (!offset_parent || &offset_parent->GetTreeScope() == &GetTreeScope()) {
++    return AdjustedOffsetForZoom(offset);
++  }
++
+   HeapHashSet<Member<TreeScope>> ancestor_tree_scopes = GetAncestorTreeScopes();
+-  LayoutUnit offset;
+-  Element* offset_parent = this;
+-  // This loop adds up all of the offsetTop/offsetLeft values for this and
+-  // parent shadow-hidden offsetParents up the flat tree. If
+-  // |ancestor_tree_scopes| doesn't contain the next |offset_parent|'s
+-  // TreeScope, then we know that |offset_parent| is shadow-hidden from |this|.
+-  do {
+-    // offset_parent->OffsetParent() may update style and layout:
++  while (offset_parent &&
++         !ancestor_tree_scopes.Contains(&offset_parent->GetTreeScope())) {
+     Element* next_offset_parent = offset_parent->OffsetParent();
+     if (const auto* offset_parent_layout_object =
+             offset_parent->GetLayoutBoxModelObject()) {
+@@ -4035,8 +4037,7 @@
+       offset += top ? offset_point.top : offset_point.left;
+     }
+     offset_parent = next_offset_parent;
+-  } while (offset_parent &&
+-           !ancestor_tree_scopes.Contains(&offset_parent->GetTreeScope()));
++  }
+ 
+   return AdjustedOffsetForZoom(offset);
+ }
