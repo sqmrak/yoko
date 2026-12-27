@@ -1,0 +1,24 @@
+diff --git a/net/cookies/cookie_monster.cc b/net/cookies/cookie_monster.cc
+--- a/net/cookies/cookie_monster.cc
++++ b/net/cookies/cookie_monster.cc
+@@ -2821,20 +2821,6 @@
+ 
+   base::UmaHistogramCounts100000("Cookie.Count2", cookies_.size());
+ 
+-  if (cookie_access_delegate()) {
+-    std::vector<SchemefulSite> sites;
+-    for (const auto& entry : cookies_) {
+-      sites.emplace_back(
+-          GURL(base::StrCat({url::kHttpsScheme, "://", entry.first})));
+-    }
+-    for (const auto& [partition_key, cookie_map] : partitioned_cookies_) {
+-      for (const auto& [domain, unused_cookie] : *cookie_map) {
+-        sites.emplace_back(
+-            GURL(base::StrCat({url::kHttpsScheme, "://", domain})));
+-      }
+-    }
+-  }
+-
+   std::map<std::string, size_t> n_same_site_none_cookies;
+   size_t n_bytes = 0;
+   std::map<std::string, size_t> n_bytes_per_key;
