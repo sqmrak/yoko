@@ -1,0 +1,19 @@
+diff --git a/third_party/blink/renderer/modules/service_worker/service_worker_container.cc b/third_party/blink/renderer/modules/service_worker/service_worker_container.cc
+--- a/third_party/blink/renderer/modules/service_worker/service_worker_container.cc
++++ b/third_party/blink/renderer/modules/service_worker/service_worker_container.cc
+@@ -29,6 +29,7 @@
+  */
+ #include "third_party/blink/renderer/modules/service_worker/service_worker_container.h"
+ 
++#include "base/numerics/safe_conversions.h"
+ #include <memory>
+ #include <optional>
+ #include <utility>
+@@ -102,6 +103,7 @@
+       ScriptState* script_state,
+       std::vector<WebServiceWorkerRegistrationObjectInfo> infos) {
+     HeapVector<Member<ServiceWorkerRegistration>> registrations;
++    registrations.reserve(base::checked_cast<wtf_size_t>(infos.size()));
+     for (auto& info : infos) {
+       registrations.push_back(
+           WebTypeTraits<WebServiceWorkerRegistrationObjectInfo>::ToIDLType(
