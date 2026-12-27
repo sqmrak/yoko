@@ -33,7 +33,14 @@
     _tab = [tab retain];
     UIColor *ink = selected ? theme.accentText : theme.text;
     self.backgroundColor = selected ? theme.accent : theme.surfaceHigh;
-    self.layer.cornerRadius = 20;
+    self.layer.cornerRadius = theme.isClassic ? 8 : 20;
+    if (theme.isClassic) {
+        self.layer.borderColor = theme.divider.CGColor;
+        self.layer.borderWidth = 1;
+        self.layer.shadowOffset = CGSizeMake(0, 2);
+        self.layer.shadowOpacity = 0.35;
+        self.layer.shadowRadius = 2;
+    }
 
     NSString *title = [tab displayTitle];
     _initial = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
@@ -67,13 +74,13 @@
     [self addSubview:_caption];
 
     _close = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_close setImage:YKIcon(@"close", ink) forState:UIControlStateNormal];
+    [_close setImage:[theme icon:@"close" color:ink] forState:UIControlStateNormal];
     _close.accessibilityLabel = YKText(@"Close");
     _close.accessibilityHint = title;
     [self addSubview:_close];
 
     _picture = [[[UIImageView alloc] initWithFrame:CGRectZero] autorelease];
-    _picture.layer.cornerRadius = 15;
+    _picture.layer.cornerRadius = theme.isClassic ? 3 : 15;
     _picture.clipsToBounds = YES;
     _picture.backgroundColor = theme.surface;
     _picture.contentMode = UIViewContentModeScaleAspectFill;
@@ -269,16 +276,16 @@
     _empty.text = YKText(@"No open tabs");
     _empty.textColor = _theme.secondaryText;
     _search.placeholder = YKText(@"Search tabs");
-    _search.textColor = _theme.text;
-    _search.backgroundColor = _theme.surfaceHigh;
+    [_theme styleField:_search radius:21];
     _search.keyboardAppearance = _theme.isDark ? UIKeyboardAppearanceAlert : UIKeyboardAppearanceDefault;
-    [_done setImage:YKIcon(@"back", _theme.text) forState:UIControlStateNormal];
+    [_done setImage:[_theme icon:@"back" color:_theme.text] forState:UIControlStateNormal];
     _done.accessibilityLabel = YKText(@"Back");
-    [_more setImage:YKIcon(@"menu", _theme.text) forState:UIControlStateNormal];
+    [_more setImage:[_theme icon:@"menu" color:_theme.text] forState:UIControlStateNormal];
     _more.accessibilityLabel = YKText(@"Menu");
-    _newTab.backgroundColor = _theme.accent;
+    [_theme styleKey:_newTab radius:13];
+    _newTab.backgroundColor = _theme.isClassic ? [UIColor clearColor] : _theme.accent;
     BOOL create = _showGroups && !_group;
-    [_newTab setImage:YKIcon(_grouping ? @"check" : @"plus", _theme.accentText) forState:UIControlStateNormal];
+    [_newTab setImage:[_theme icon:_grouping ? @"check" : @"plus" color:_theme.isClassic ? _theme.text : _theme.accentText] forState:UIControlStateNormal];
     _newTab.enabled = !_grouping || _chosen.count > 0;
     _newTab.alpha = _newTab.enabled ? 1 : 0.4;
     _newTab.accessibilityLabel = _grouping || create ? YKText(@"Group tabs") :
@@ -333,9 +340,9 @@
         BOOL quiet = button == _quiet;
         BOOL active = _showGroups ? button == _groups : button != _groups && quiet == _withoutHistory;
         button.backgroundColor = active ? _theme.surfaceHigh : [UIColor clearColor];
-        button.layer.cornerRadius = 12;
+        button.layer.cornerRadius = _theme.isClassic ? 5 : 12;
         NSString *icon = button == _groups ? @"groups" : quiet ? @"mask" : @"tabs";
-        [button setImage:YKIcon(icon, _theme.text) forState:UIControlStateNormal];
+        [button setImage:[_theme icon:icon color:_theme.text] forState:UIControlStateNormal];
         button.accessibilityLabel = button == _groups ? YKText(@"Tab groups") :
             quiet ? YKText(@"Anonymous tab") : YKText(@"Tabs");
         if (button != _groups)
@@ -367,7 +374,7 @@
     _newTab.frame = CGRectMake(safe.left + 12, top + 2, 44, 44);
     _more.frame = CGRectMake(CGRectGetMaxX(area) - 48, top + 2, 44, 44);
     _modes.frame = CGRectMake(center - 69, top, 138, 48);
-    _modes.layer.cornerRadius = 15;
+    _modes.layer.cornerRadius = _theme.isClassic ? 7 : 15;
     _regular.frame = CGRectMake(3, 3, 44, 42);
     _quiet.frame = CGRectMake(47, 3, 44, 42);
     _groups.frame = CGRectMake(91, 3, 44, 42);
