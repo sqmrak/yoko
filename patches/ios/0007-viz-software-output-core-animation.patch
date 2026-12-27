@@ -33,16 +33,13 @@ diff --git a/components/viz/service/display_embedder/output_surface_provider_imp
  #if BUILDFLAG(IS_MAC)
  #include "ui/base/cocoa/remote_layer_api.h"
  #endif
-@@ -153,6 +158,12 @@
+@@ -153,6 +158,9 @@
      display_client->AddChildWindowToBrowser(child_hwnd);
    }
    return device;
 +#elif BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK) && \
 +    !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
-+  // The compositor and the web view share the process, so a frame can be
-+  // copied into the view's layer directly.
-+  return std::make_unique<SoftwareOutputDeviceIOS>(task_runner_,
-+                                                   surface_handle);
++  return CreateLayerOutput(surface_handle, task_runner_);
  #elif BUILDFLAG(IS_APPLE)
    return std::make_unique<SoftwareOutputDeviceMac>(task_runner_);
  #elif BUILDFLAG(IS_ANDROID)
@@ -50,125 +47,126 @@ diff --git a/components/viz/service/display_embedder/software_output_device_ios.
 new file mode 100644
 --- /dev/null
 +++ b/components/viz/service/display_embedder/software_output_device_ios.h
-@@ -0,0 +1,37 @@
-+// Copyright 2026 The Chromium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
+@@ -0,0 +1,15 @@
 +#ifndef COMPONENTS_VIZ_SERVICE_DISPLAY_EMBEDDER_SOFTWARE_OUTPUT_DEVICE_IOS_H_
 +#define COMPONENTS_VIZ_SERVICE_DISPLAY_EMBEDDER_SOFTWARE_OUTPUT_DEVICE_IOS_H_
 +
-+#include <stdint.h>
-+
-+#include "base/task/sequenced_task_runner.h"
 +#include "components/viz/service/display/software_output_device.h"
-+#include "components/viz/service/viz_service_export.h"
 +#include "gpu/ipc/common/surface_handle.h"
 +
 +namespace viz {
 +
-+// Draws each software frame into the layer of the web view named by the
-+// surface handle. iOS 5's layers do not take IOSurfaces, so the pixels are
-+// copied into a CGImage instead.
-+class VIZ_SERVICE_EXPORT SoftwareOutputDeviceIOS : public SoftwareOutputDevice {
-+ public:
-+  SoftwareOutputDeviceIOS(scoped_refptr<base::SequencedTaskRunner> task_runner,
-+                          gpu::SurfaceHandle surface_handle);
-+  SoftwareOutputDeviceIOS(const SoftwareOutputDeviceIOS&) = delete;
-+  SoftwareOutputDeviceIOS& operator=(const SoftwareOutputDeviceIOS&) = delete;
-+  ~SoftwareOutputDeviceIOS() override;
-+
-+  // SoftwareOutputDevice:
-+  void EndPaint() override;
-+
-+ private:
-+  const gpu::SurfaceHandle surface_handle_;
-+};
++std::unique_ptr<SoftwareOutputDevice> CreateLayerOutput(
++    gpu::SurfaceHandle handle,
++    scoped_refptr<base::SequencedTaskRunner> runner);
 +
 +}  // namespace viz
 +
-+#endif  // COMPONENTS_VIZ_SERVICE_DISPLAY_EMBEDDER_SOFTWARE_OUTPUT_DEVICE_IOS_H_
++#endif
 diff --git a/components/viz/service/display_embedder/software_output_device_ios.mm b/components/viz/service/display_embedder/software_output_device_ios.mm
 new file mode 100644
 --- /dev/null
 +++ b/components/viz/service/display_embedder/software_output_device_ios.mm
-@@ -0,0 +1,79 @@
-+// Copyright 2026 The Chromium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
+@@ -0,0 +1,102 @@
 +#include "components/viz/service/display_embedder/software_output_device_ios.h"
 +
-+#import <CoreGraphics/CoreGraphics.h>
 +#import <QuartzCore/QuartzCore.h>
-+#import <UIKit/UIKit.h>
-+
-+#include <utility>
-+
-+#include "base/trace_event/trace_event.h"
-+#include "third_party/skia/include/core/SkPixmap.h"
-+#include "third_party/skia/include/core/SkSurface.h"
 +#import "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
 +
++#include <limits>
++#include <utility>
++
++#include "base/apple/scoped_cftyperef.h"
++#include "base/trace_event/trace_event.h"
++#include "yoko_ios/core/yk_pending_frame.h"
++
 +namespace viz {
++namespace {
 +
-+SoftwareOutputDeviceIOS::SoftwareOutputDeviceIOS(
-+    scoped_refptr<base::SequencedTaskRunner> task_runner,
-+    gpu::SurfaceHandle surface_handle)
-+    : SoftwareOutputDevice(std::move(task_runner)),
-+      surface_handle_(surface_handle) {}
++using Frame = base::apple::ScopedCFTypeRef<CGImageRef>;
++using Mailbox = yoko::PendingFrame<CGImageRef, CGImageRelease>;
 +
-+SoftwareOutputDeviceIOS::~SoftwareOutputDeviceIOS() = default;
-+
-+void SoftwareOutputDeviceIOS::EndPaint() {
-+  SoftwareOutputDevice::EndPaint();
-+  if (!surface_) {
-+    return;
-+  }
-+  SkPixmap pixmap;
-+  if (!surface_->peekPixels(&pixmap)) {
-+    return;
-+  }
-+  TRACE_EVENT0("viz", "SoftwareOutputDeviceIOS::EndPaint");
-+
-+  // The layer holds this image until the next frame, so the image needs its
-+  // own pixels; the surface is reused by the next paint.
-+  CFDataRef pixels = CFDataCreate(
-+      kCFAllocatorDefault, static_cast<const UInt8*>(pixmap.addr()),
-+      pixmap.computeByteSize());
-+  if (!pixels) {
-+    return;
-+  }
-+  CGDataProviderRef provider = CGDataProviderCreateWithCFData(pixels);
-+  CFRelease(pixels);
-+  if (!provider) {
-+    return;
-+  }
-+  CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-+  CGImageRef image = CGImageCreate(
-+      pixmap.width(), pixmap.height(), 8, 32, pixmap.rowBytes(), rgb,
-+      kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, provider,
-+      nullptr, false, kCGRenderingIntentDefault);
-+  CGColorSpaceRelease(rgb);
-+  CGDataProviderRelease(provider);
-+  if (!image) {
-+    return;
++Frame CopyFrame(SkSurface& source, CGColorSpaceRef space) {
++  const auto info = SkImageInfo::Make(source.width(), source.height(),
++                                      kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++  const size_t stride = info.minRowBytes();
++  if (!stride || info.computeByteSize(stride) >
++                     static_cast<size_t>(std::numeric_limits<CFIndex>::max())) {
++    return Frame();
 +  }
 +
-+  const uint64_t view_handle = static_cast<uint64_t>(surface_handle_);
-+  dispatch_async(dispatch_get_main_queue(), ^{
-+    CALayerFrameSinkProvider* view =
-+        [CALayerFrameSinkProvider lookupByHandle:view_handle];
-+    if (view) {
-+      [CATransaction begin];
-+      [CATransaction setDisableActions:YES];
-+      view.layer.contentsScale = UIScreen.mainScreen.scale;
-+      view.layer.contentsGravity = kCAGravityResize;
-+      view.layer.contents = (__bridge id)image;
-+      [CATransaction commit];
++  // the layer can keep the image after Skia starts painting the next frame
++  base::apple::ScopedCFTypeRef<CGContextRef> bitmap(CGBitmapContextCreate(
++      nullptr, info.width(), info.height(), 8, stride, space,
++      static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst) |
++          kCGBitmapByteOrder32Little));
++  if (!bitmap || !source.readPixels(info, CGBitmapContextGetData(bitmap.get()),
++                                    stride, 0, 0)) {
++    return Frame();
++  }
++  return Frame(CGBitmapContextCreateImage(bitmap.get()));
++}
++
++void PresentFrame(uint64_t handle, Frame frame) {
++  if (!frame) {
++    return;
++  }
++  CALayer* target = [CALayerFrameSinkProvider lookupByHandle:handle].layer;
++  if (!target) {
++    return;
++  }
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  target.contentsGravity = kCAGravityResize;
++  target.contentsScale = UIScreen.mainScreen.scale;
++  target.contents = (__bridge id)frame.get();
++  [CATransaction commit];
++}
++
++class LayerOutput final : public SoftwareOutputDevice {
++ public:
++  LayerOutput(gpu::SurfaceHandle handle,
++              scoped_refptr<base::SequencedTaskRunner> runner)
++      : SoftwareOutputDevice(std::move(runner)), handle_(handle) {}
++
++  ~LayerOutput() override { frames_->Cancel(); }
++
++  void EndPaint() override {
++    SoftwareOutputDevice::EndPaint();
++    if (!surface_) {
++      return;
 +    }
-+    CGImageRelease(image);
-+  });
++    TRACE_EVENT0("viz", "LayerOutput::EndPaint");
++    if (!space_) {
++      space_.reset(CGColorSpaceCreateDeviceRGB());
++      if (!space_) {
++        return;
++      }
++    }
++    Frame next = CopyFrame(*surface_, space_.get());
++    if (!next || !frames_->Submit(next.release())) {
++      return;
++    }
++    // the queued block must outlive the output without retaining its view
++    auto frames = frames_;
++    const uint64_t handle = handle_;
++    dispatch_async(dispatch_get_main_queue(), ^{
++      PresentFrame(handle, Frame(frames->Take()));
++    });
++  }
++
++ private:
++  const uint64_t handle_;
++  const std::shared_ptr<Mailbox> frames_ = std::make_shared<Mailbox>();
++  base::apple::ScopedCFTypeRef<CGColorSpaceRef> space_;
++};
++
++}  // namespace
++
++std::unique_ptr<SoftwareOutputDevice> CreateLayerOutput(
++    gpu::SurfaceHandle handle,
++    scoped_refptr<base::SequencedTaskRunner> runner) {
++  return std::make_unique<LayerOutput>(handle, std::move(runner));
 +}
 +
 +}  // namespace viz
@@ -227,8 +225,8 @@ diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h b/ui/accel
  }
  
 -#if !BUILDFLAG(IS_IOS_TVOS)
-+// Without BrowserEngineKit the web view is an ordinary UIView; its layer takes
-+// the frames the compositor writes (viz::SoftwareOutputDeviceIOS).
++// the in-process compositor presents to the view's own layer when the
++// system has no BrowserEngineKit hosting view
 +#if !BUILDFLAG(IS_IOS_TVOS) && BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
  @interface CALayerFrameSinkProvider : BELayerHierarchyHostingView
  #else

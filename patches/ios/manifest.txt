@@ -4,7 +4,7 @@ e606292e2dfabe3ff6410bdaf963187515f9ac6c3761c1f26948862f6ddd7b11  0002-base-ios5
 8a7a4281a6636592816ec56589193085f73e97537ba7e68138b95ce64e2fa1ff  0004-allocator-and-address-space-ios.patch
 acf431d8c87296a0651225193cd81833ef3d927b7df1abc137c30a24aeb589ed  0005-mojo-net-and-cpu-features-ios.patch
 38aa0e877123b9374c6477ce2c07840d6e25a9b7cb84adefb634bfcd6721df53  0006-content-shell-yoko-hooks.patch
-0c051d4de715b137d1ab194659dc98ac98c085ab47b8559f3c7856fb89609b7d  0007-viz-software-output-core-animation.patch
+1a9fa4b66e36e489da750d869dd681eee38676bc011694ec1aceb886a1d15eb2  0007-viz-software-output-core-animation.patch
 5efc1e58e03e72647684b444f5bbf12165741bc61a91b0070edc72d316c30402  0008-media-h264-only-and-videotoolbox-guards.patch
 8f1e5643a7157eff3d6b3342ec91e033e95376bcf2a5d02997dd3b8f29ec0cc4  0009-fonts-coretext-and-icu-time-zone.patch
 d678f5e92fb34ec5608c2596067e1292f4d4f7fc12ca6e85798362eddae11c9f  0010-ui-legacy-availability-and-audio.patch

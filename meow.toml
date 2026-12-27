@@ -349,6 +349,16 @@ needs = ["compile-address"]
 run = ["build/host/test-address"]
 inputs = ["build/host/test-address"]
 
+[step.compile-pending-frame]
+run = [["c++", "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-Iengine/yoko_ios/core", "tests/test_pending_frame.cc", "-o", "build/host/test-pending-frame"]]
+inputs = ["engine/yoko_ios/core/yk_pending_frame.h", "tests/test_pending_frame.cc"]
+outputs = ["build/host/test-pending-frame"]
+
+[test.pending-frame]
+needs = ["compile-pending-frame"]
+run = ["build/host/test-pending-frame"]
+inputs = ["build/host/test-pending-frame"]
+
 [step.compile-performance]
 run = [["c++", "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-Iengine/yoko_ios/core", "tests/test_performance.cc", "-o", "build/host/test-performance"]]
 inputs = ["engine/yoko_ios/core/yk_performance.h", "tests/test_performance.cc"]

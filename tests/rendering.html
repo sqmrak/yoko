@@ -33,6 +33,123 @@ check('offsets', () => {
     return box.offsetParent === document.querySelector('#parent');
 });
 
+check('slotted offsets', () => {
+    const host = document.createElement('div');
+    host.style.position = 'relative';
+    host.attachShadow({mode: 'open'}).innerHTML =
+        '<div style="position:relative;left:7px;top:12px"><slot></slot></div>';
+    const child = document.createElement('div');
+    child.style.cssText = 'position:absolute;left:5px;top:4px';
+    host.append(child);
+    document.body.append(host);
+    const ok = child.offsetParent === host && child.offsetLeft === 12 && child.offsetTop === 16;
+    host.remove();
+    return ok;
+});
+
+check('nested shadow parents', () => {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:relative;overflow:auto;height:16px';
+    const outer = host.attachShadow({mode: 'open'});
+    const inner = document.createElement('div');
+    outer.append(inner);
+    const root = inner.attachShadow({mode: 'closed'});
+    const child = document.createElement('div');
+    child.style.cssText = 'position:absolute;top:24px;height:4px';
+    root.append(child);
+    document.body.append(host);
+    const ok = child.offsetParent === host && child.offsetTop === 24 &&
+        (!('scrollParent' in child) || child.scrollParent() === host);
+    host.remove();
+    return ok;
+});
+
+check('canvas readback', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 13;
+    canvas.height = 3;
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    ctx.fillStyle = '#ff0080';
+    ctx.fillRect(0, 0, 13, 3);
+    const data = ctx.getImageData(0, 0, 13, 3).data;
+    const clipped = ctx.getImageData(-1, 2, 2, 2).data;
+    return data.every((value, i) => value === [255, 0, 128, 255][i % 4]) &&
+        clipped.every((value, i) => value === ([0, 0, 0, 0, 255, 0, 128, 255][i] || 0));
+});
+
+check('mixed zoom text ranges', () => {
+    const host = document.createElement('div');
+    host.style.cssText = 'width:150px;font:16px/20px monospace';
+    host.innerHTML = '<span>first line wraps here</span><span style="zoom:1.5">second line wraps too</span>';
+    document.body.append(host);
+    try {
+        const a = host.firstChild.firstChild;
+        const b = host.lastChild.firstChild;
+        function rects(start, end) {
+            const range = document.createRange();
+            range.setStart(start, 0);
+            range.setEnd(end, end.length);
+            return Array.from(range.getClientRects());
+        }
+        const expected = [...rects(a, a), ...rects(b, b)];
+        const actual = rects(a, b);
+        return actual.length > 2 && actual.length === expected.length &&
+            actual.every((r, i) => ['left', 'top', 'width', 'height'].every(
+                k => Math.abs(r[k] - expected[i][k]) < 0.01));
+    } finally {
+        host.remove();
+    }
+});
+
+check('transformed boxes', () => {
+    const box = document.createElement('div');
+    box.style.cssText = 'width:43px;height:29px;zoom:1.25;transform:rotate(12deg)';
+    document.body.append(box);
+    const list = box.getClientRects();
+    const bounds = box.getBoundingClientRect();
+    box.remove();
+    return list.length === 1 && bounds.width > 43 &&
+        ['left', 'top', 'width', 'height'].every(k => list[0][k] === bounds[k]) &&
+        box.getClientRects().length === 0;
+});
+
+check('slot reorder', () => {
+    const host = document.createElement('div');
+    const slot = document.createElement('slot');
+    host.attachShadow({mode: 'open'}).append(slot);
+    const nodes = Array.from({length: 192}, (_, i) => {
+        const node = document.createElement('div');
+        node.textContent = String(i);
+        node.style.height = '2px';
+        return node;
+    });
+    host.append(...nodes);
+    document.body.append(host);
+    const top = nodes[0].getBoundingClientRect().top;
+    for (let i = 0; i < nodes.length; i += 2) host.prepend(nodes[i]);
+    const assigned = slot.assignedElements();
+    const ok = assigned.length === nodes.length && assigned.every((node, i) =>
+        node === host.children[i] && node.getClientRects()[0].top === top + i * 2);
+    host.remove();
+    return ok;
+});
+
+check('locale matching', () => {
+    const number = new Intl.NumberFormat(['fr-CA', 'en'], {localeMatcher: 'best fit'});
+    return number.resolvedOptions().locale.startsWith('fr') && number.format(1.5).includes(',');
+});
+
+check('entity runs', () => {
+    const node = document.createElement('div');
+    for (const text of ['plain', 'α<&>β', '&<&', 'a'.repeat(4096) + '&']) {
+        node.textContent = text;
+        const copy = document.createElement('div');
+        copy.innerHTML = node.innerHTML;
+        if (copy.textContent !== text) return false;
+    }
+    return true;
+});
+
 check('path', () => {
     const path = document.querySelector('path');
     return path.getPointAtLength(-1).x === 7 && path.getPointAtLength(0).x === 7 &&
