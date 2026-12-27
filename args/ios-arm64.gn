@@ -63,6 +63,8 @@ use_crash_key_stubs = true
 
 # no V8 sandbox and no pointer-compression or cppgc cages. the build keeps
 # its address space small on 64-bit devices with little memory.
+# the snapshot generator signs arm64 return addresses on Linux
+v8_control_flow_integrity = true
 v8_enable_sandbox = false
 v8_enable_pointer_compression = false
 cppgc_enable_caged_heap = false

@@ -61,6 +61,7 @@ SLICES = {
     },
     "arm64": {
         "target_cpu": '"arm64"',
+        "v8_control_flow_integrity": "true",
         "ios_deployment_target": '"9.0"',
     },
 }
