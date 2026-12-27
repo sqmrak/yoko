@@ -1,0 +1,11 @@
+diff --git a/media/mojo/services/media_resource_shim.cc b/media/mojo/services/media_resource_shim.cc
+--- a/media/mojo/services/media_resource_shim.cc
++++ b/media/mojo/services/media_resource_shim.cc
+@@ -31,6 +31,7 @@
+ std::vector<DemuxerStream*> MediaResourceShim::GetAllStreams() {
+   DCHECK(!demuxer_ready_cb_);
+   std::vector<DemuxerStream*> result;
++  result.reserve(streams_.size());
+   for (auto& stream : streams_) {
+     result.push_back(stream.get());
+   }
