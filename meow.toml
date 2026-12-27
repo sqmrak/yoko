@@ -157,21 +157,21 @@ env = { YOKO_ORDER_FILE_ARM64 = "${YOKO_ORDER_FILE_ARM64:-${YOKO_ORDER_FILE:-${E
 [step.stage-armv7]
 run = [["python3", "-B", "tools/engine/stage.py", "--slice", "armv7", "--engine", "${ARTIFACTS}/armv7", "--out", "${BUNDLE}/armv7/Yoko.app"]]
 needs = ["engine-armv7", "icons-app", "icons-foxium", "launch-app", "glyphs-ui"]
-inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "build/pictures/**/*", "${ARTIFACTS}/armv7/**/*"]
+inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "art/classic/*.png", "build/pictures/**/*", "${ARTIFACTS}/armv7/**/*"]
 outputs = ["${BUNDLE}/armv7/Yoko.app/Yoko", "${BUNDLE}/armv7/Yoko.app/Info.plist", "${BUNDLE}/armv7/Yoko.app/content_shell.pak", "${BUNDLE}/armv7/Yoko.app/icudtl.dat", "${BUNDLE}/armv7/Yoko.app/en.lproj/Localizable.strings"]
 env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
 [step.stage-arm64]
 run = [["python3", "-B", "tools/engine/stage.py", "--slice", "arm64", "--engine", "${ARTIFACTS}/arm64", "--out", "${BUNDLE}/arm64/Yoko.app"]]
 needs = ["engine-arm64", "icons-app", "icons-foxium", "launch-app", "glyphs-ui"]
-inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "build/pictures/**/*", "${ARTIFACTS}/arm64/**/*"]
+inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "art/classic/*.png", "build/pictures/**/*", "${ARTIFACTS}/arm64/**/*"]
 outputs = ["${BUNDLE}/arm64/Yoko.app/Yoko", "${BUNDLE}/arm64/Yoko.app/Info.plist", "${BUNDLE}/arm64/Yoko.app/content_shell.pak", "${BUNDLE}/arm64/Yoko.app/icudtl.dat", "${BUNDLE}/arm64/Yoko.app/en.lproj/Localizable.strings"]
 env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
 [step.stage-arm64-deb]
 run = [["python3", "-B", "tools/engine/stage.py", "--slice", "arm64", "--engine", "${ARTIFACTS}/arm64", "--entitlements", "app/entitlements-deb.plist", "--out", "${BUNDLE}/arm64-deb/Yoko.app"]]
 needs = ["engine-arm64", "icons-app", "icons-foxium", "launch-app", "glyphs-ui"]
-inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements-deb.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "build/pictures/**/*", "${ARTIFACTS}/arm64/**/*"]
+inputs = ["tools/engine/stage.py", "tools/engine/common.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements-deb.plist", "app/l10n/**/*", "art/glyphs/*.svg", "art/search/*.png", "art/branding/*.png", "art/classic/*.png", "build/pictures/**/*", "${ARTIFACTS}/arm64/**/*"]
 outputs = ["${BUNDLE}/arm64-deb/Yoko.app/Yoko", "${BUNDLE}/arm64-deb/Yoko.app/Info.plist", "${BUNDLE}/arm64-deb/Yoko.app/content_shell.pak", "${BUNDLE}/arm64-deb/Yoko.app/icudtl.dat", "${BUNDLE}/arm64-deb/Yoko.app/en.lproj/Localizable.strings"]
 env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
@@ -321,7 +321,7 @@ inputs = ["tools/checks/args.py", "args/ios-armv7.gn", "args/ios-arm64.gn"]
 
 [test.ui-resources]
 run = ["python3", "-B", "tests/test_ui_resources.py"]
-inputs = ["tests/test_ui_resources.py", "meow.toml", "engine/yoko_ios/shell/yk_browser_controller.mm", "engine/yoko_ios/shell/yk_ui_internal.mm", "tools/engine/stage.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements*.plist", "app/l10n/**/*", "art/search/*.png", "art/branding/*.png"]
+inputs = ["tests/test_ui_resources.py", "meow.toml", "engine/yoko_ios/shell/yk_browser_controller.mm", "engine/yoko_ios/shell/yk_ui_internal.mm", "engine/yoko_ios/shell/yk_downloads.mm", "engine/yoko_ios/shell/yk_settings.mm", "engine/yoko_ios/shell/yk_store.mm", "tools/engine/stage.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements*.plist", "app/l10n/**/*", "art/search/*.png", "art/branding/*.png", "art/classic/*.png"]
 
 [test.incremental]
 run = ["python3", "-B", "tests/test_incremental.py"]

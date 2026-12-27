@@ -22,7 +22,11 @@ Material Symbols are licensed under the Apache License, version 2.0. The
 license is in art/glyphs/LICENSE-Apache-2.0.txt.
 
 The toolbar, menu and settings vectors include artwork from Chrome 159
-(drawable resources). Search provider marks come from Chrome packs
+(drawable resources). Modern search provider marks come from Chrome packs
 58390, 58393, 58396 and 58414. The marks belong to their respective owners.
 
-The search engine marks in art/search are trademarks of their respective owners.
+The classic toolbar, controls and glyphs in art/classic come from Chrome
+37.2062.60 for iOS. The artwork belongs to its respective owners.
+
+The classic search marks in art/branding and the images in art/search
+are trademarks of their respective owners.

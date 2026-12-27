@@ -22,7 +22,7 @@ class Resources(unittest.TestCase):
         self.root = Path(directory.name)
         self.bundle = self.root / "Yoko.app"
         self.bundle.mkdir()
-        for folder in ("art/search", "art/branding", "app/l10n", "app/LaunchScreen.storyboardc"):
+        for folder in ("art/search", "art/branding", "art/classic", "app/l10n", "app/LaunchScreen.storyboardc"):
             shutil.copytree(ROOT / folder, self.root / folder)
         for name in ("JetBrainsMono-Regular.ttf", "LICENSE-JetBrainsMono.txt"):
             shutil.copy2(ROOT / "app" / name, self.root / "app" / name)

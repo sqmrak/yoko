@@ -275,13 +275,41 @@ def copy_resources(engine, bundle, pictures, info, slice_name):
             raise StageError("%s must be %dx%d" % (path, edge, edge))
         shutil.copy2(path, bundle / path.name)
 
-    for provider in ("google", "yandex", "duckduckgo", "bing"):
+    wordmark = require_file(engine.root / "art/branding/classic-wordmark.png", "classic wordmark")
+    if png_size(wordmark) != (600, 217):
+        raise StageError("wrong classic wordmark size: %s" % wordmark)
+    shutil.copy2(wordmark, bundle / wordmark.name)
+
+    providers = {"google": (447, 447), "yandex": (256, 256), "duckduckgo": (447, 447), "bing": (599, 512)}
+    for provider, size in providers.items():
+        path = require_file(engine.root / "art/branding" / ("classic-%s.png" % provider), "classic logo")
+        if png_size(path) != size:
+            raise StageError("wrong classic logo size: %s" % path)
+        shutil.copy2(path, bundle / path.name)
         for suffix, edge in (("", 24), ("@2x", 48)):
             name = provider + suffix + ".png"
             path = require_file(engine.root / "art" / "search" / name, "search icon")
             if png_size(path) != (edge, edge):
                 raise StageError("%s must be %dx%d" % (path, edge, edge))
             shutil.copy2(path, bundle / name)
+
+    classic = {
+        (35, 35): ("back", "forward", "menu", "tabs", "back-dark", "forward-dark",
+                   "menu-dark", "tabs-dark", "plus", "reload"),
+        (29, 29): ("home", "close"),
+        (19, 19): ("star", "star-filled", "share"),
+        (32, 32): ("mask", "settings", "search"),
+        (32, 34): ("field", "field-dark"),
+        (1, 44): ("bar",),
+        (1, 33): ("bar-dark",),
+    }
+    for (width, height), names in classic.items():
+        for name in names:
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                path = require_file(engine.root / "art/classic" / ("classic-%s%s.png" % (name, suffix)), "classic")
+                if png_size(path) != (width * scale, height * scale):
+                    raise StageError("wrong classic image size: %s" % path)
+                shutil.copy2(path, bundle / path.name)
 
     # iOS 7 caches the primary names, keep a clean copy for switching back
     originals = bundle / "yoko-original-icons"
