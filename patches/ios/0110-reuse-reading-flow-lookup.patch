@@ -1,0 +1,27 @@
+diff --git a/third_party/blink/renderer/core/page/focusgroup_controller_utils.cc b/third_party/blink/renderer/core/page/focusgroup_controller_utils.cc
+--- a/third_party/blink/renderer/core/page/focusgroup_controller_utils.cc
++++ b/third_party/blink/renderer/core/page/focusgroup_controller_utils.cc
+@@ -51,8 +51,9 @@
+ 
+   Element* Next(const Element* current, bool skip_subtree) {
+     VisitReadingFlowContainerIfNeeded(current);
+-    if (reading_flow_next_elements_.Contains(current)) {
+-      return reading_flow_next_elements_.at(current);
++    if (auto found = reading_flow_next_elements_.find(current);
++        found != reading_flow_next_elements_.end()) {
++      return found->value;
+     }
+ 
+     return FocusgroupControllerUtils::NextElement(current, skip_subtree);
+@@ -72,8 +73,9 @@
+     VisitReadingFlowContainerIfNeeded(previous);
+ 
+     // Now that we've built the necessary mappings, check again.
+-    if (reading_flow_previous_elements_.Contains(current)) {
+-      return reading_flow_previous_elements_.at(current);
++    if (auto found = reading_flow_previous_elements_.find(current);
++        found != reading_flow_previous_elements_.end()) {
++      return found->value;
+     }
+     return previous;
+   }
