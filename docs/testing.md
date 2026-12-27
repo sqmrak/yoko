@@ -94,3 +94,10 @@ play H.264, seek, pause, switch tabs and return. compare colors, audio sync
 and dropped frames before and after fullscreen. repeat with hardware graphics
 disabled. compare Speedometer runs on the same OS, architecture, JIT setting
 and page version. keep cold and warm runs separate.
+
+## arm64 stack walks
+
+serve the tests as above and open `/v8-frames.html` with JavaScript enabled.
+the page reads the stack across recursive calls after each promise resolves.
+look for `pass` with the interpreter and again with JIT on a system that
+allows it. check the running mode in the debug overlay after each restart.

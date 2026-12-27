@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>v8 frames</title>
+<p id="result">running</p>
+<script>
+function capture(depth) {
+    if (depth) return capture(depth - 1);
+    return new Error("stack walk").stack;
+}
+async function run() {
+    for (let i = 0; i < 128; ++i) {
+        await Promise.resolve();
+        const stack = capture(6);
+        if (!stack || stack.split("capture").length < 7)
+            throw new Error("missing recursive frames");
+    }
+}
+run().then(() => {
+    document.getElementById("result").textContent = "pass";
+}, error => {
+    document.getElementById("result").textContent = String(error);
+});
+</script>
