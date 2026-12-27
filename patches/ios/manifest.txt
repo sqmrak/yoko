@@ -61,7 +61,7 @@ ca212a4545fd7498fc1fff1ff6ee90f1ee5f2358c5c414514d0ed66e219e5cdc  0057-reuse-gly
 d2de49695e789b1f050dc111c1ebc4e91bb0d05d05fba98dc23ac62fa96d0f50  0061-reuse-released-video-surfaces.patch
 24e27dd68234ce9c257a5c2a45bb5d0ff712c1183c4ed6ca6cc6a093159bc322  0062-reuse-sanitized-web-fonts.patch
 3a739802d9d174d86f2f8a5cfce0d318bfe022314e2ed1fefd88ffaeedfd4286  0063-reuse-mach-mappings-and-decode-to-scale.patch
-4d0adfd5ee83e1015b80a6faae9c7a907de45da6f85c7827ce06421ad1a7bb41  0064-bind-iosurface-video-planes-in-eagl.patch
+f7b3793b2728954f1b8c05c80a845b6b78705b305f1f8ab14e728ba19fc08df5  0064-bind-iosurface-video-planes-in-eagl.patch
 5ddafad18046c4262d0304ac56319ddc1e54ff8848a2d3333eaad339a1d4adc9  0065-avoid-repeated-offset-layout-and-svg-traversal.patch
 d15fe74c4a47119de2a6621d084c67b5cdd0714e0445a747fd7608146e3d8bfa  0066-sync-video-layer-and-reuse-yuv-uniforms.patch
 e6166be7a5972a637bd385b57039261690029df0af6f6b2d6d239247f9b3baef  0067-match-ios-link-outputs.patch
