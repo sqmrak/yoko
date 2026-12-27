@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yoko digest replies</title>
+<output>running</output>
+<script>
+async function checkReplies() {
+    if (!globalThis.crypto?.subtle) throw Error("open over https or localhost");
+    const data = new Uint8Array([97, 98, 99]);
+    const expected = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    let serviced = false;
+    setTimeout(() => { serviced = true; }, 0);
+    for (let i = 0; i < 8192; ++i) {
+        const reply = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        if (reply.length !== 32 || !reply.every((byte, j) => byte === expected[j]))
+            throw Error("unexpected digest at " + i);
+    }
+    if (!serviced) throw Error("timer starved during digest replies");
+}
+const output = document.querySelector("output");
+checkReplies().then(() => { output.textContent = "pass"; },
+                    error => { output.textContent = String(error); });
+</script>

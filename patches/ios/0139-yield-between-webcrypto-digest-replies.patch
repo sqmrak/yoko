@@ -1,0 +1,29 @@
+diff --git a/components/webcrypto/webcrypto_impl.cc b/components/webcrypto/webcrypto_impl.cc
+--- a/components/webcrypto/webcrypto_impl.cc
++++ b/components/webcrypto/webcrypto_impl.cc
+@@ -383,6 +383,25 @@
+   {
+     TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("devtools.timeline"),
+                  "DoDigestReply");
++    // on iOS, a chain of immediately resolved promises can starve UIKit
++    // and keep the main run loop from draining its autorelease pool
++    static thread_local unsigned inline_replies = 0;
++    if (++inline_replies == 64) {
++      inline_replies = 0;
++      if (task_runner->PostTask(
++              FROM_HERE, base::BindOnce(
++                             [](Status reply, std::vector<uint8_t> bytes,
++                                blink::WebCryptoResult pending) {
++                               if (!pending.Cancelled()) {
++                                 CompleteWithBufferOrError(reply, bytes, &pending);
++                               }
++                             },
++                             status, std::move(buffer), result))) {
++        return;
++      }
++      CompleteWithThreadPoolError(&result);
++      return;
++    }
+     CompleteWithBufferOrError(status, buffer, &result);
+   }
+ }
