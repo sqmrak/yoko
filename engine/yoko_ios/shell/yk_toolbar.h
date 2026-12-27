@@ -34,6 +34,9 @@ static inline int yk_site_icon_fits(int width, int height, int current) {
 }
 
 static inline double yk_search_progress(double scroll, double search_top) {
+    /* UIKit reports a zero frame before the first home layout */
+    if (search_top <= 0)
+        return 0;
     double start = search_top - 16;
     if (scroll <= start)
         return 0;

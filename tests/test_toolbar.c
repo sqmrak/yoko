@@ -81,6 +81,8 @@ int main(void) {
         assert(slot >= 44);
     }
 
+    assert(yk_search_progress(0, 0) == 0);
+    assert(yk_search_progress(80, 0) == 0);
     assert(yk_search_progress(-10, 90) == 0);
     assert(yk_search_progress(74, 90) == 0);
     assert(yk_search_progress(106, 90) == 0.5);
