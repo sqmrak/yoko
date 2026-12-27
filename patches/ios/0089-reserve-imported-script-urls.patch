@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/modules/service_worker/service_worker_global_scope.cc b/third_party/blink/renderer/modules/service_worker/service_worker_global_scope.cc
+--- a/third_party/blink/renderer/modules/service_worker/service_worker_global_scope.cc
++++ b/third_party/blink/renderer/modules/service_worker/service_worker_global_scope.cc
+@@ -852,6 +852,7 @@
+     const HeapVector<Member<V8UnionTrustedScriptURLOrUSVString>>& urls,
+     ExceptionState& exception_state) {
+   Vector<String> url_strings;
++  url_strings.reserve(urls.size());
+   for (const auto& url : urls) {
+     url_strings.push_back(TrustedTypesCheckForScriptURL(
+         url, GetExecutionContext(), trusted_types_names::kWorkerGlobalScope,
