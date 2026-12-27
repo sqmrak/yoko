@@ -1,0 +1,11 @@
+diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
+--- a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
++++ b/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
+@@ -977,6 +977,7 @@
+ std::vector<FrameSinkId> FrameSinkManagerImpl::GetRegisteredFrameSinkIds()
+     const {
+   std::vector<FrameSinkId> frame_sink_ids;
++  frame_sink_ids.reserve(frame_sink_data_.size());
+   for (auto& map_entry : frame_sink_data_)
+     frame_sink_ids.push_back(map_entry.first);
+   return frame_sink_ids;
