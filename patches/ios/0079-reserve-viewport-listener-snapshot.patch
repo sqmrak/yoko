@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/core/css/media_query_matcher.cc b/third_party/blink/renderer/core/css/media_query_matcher.cc
+--- a/third_party/blink/renderer/core/css/media_query_matcher.cc
++++ b/third_party/blink/renderer/core/css/media_query_matcher.cc
+@@ -157,6 +157,7 @@
+   }
+ 
+   HeapVector<Member<MediaQueryListListener>> listeners_to_notify;
++  listeners_to_notify.reserve(viewport_listeners_.size());
+   for (const auto& listener : viewport_listeners_) {
+     listeners_to_notify.push_back(listener);
+   }
