@@ -3408,6 +3408,7 @@ static double LaunchSpring(double seconds) {
 - (void)showNotice:(NSString *)text {
     if (![text length])
         return;
+    [_notice.layer removeAllAnimations];
     _notice.text = text;
     _notice.alpha = 1;
     [self layoutInterface];
@@ -3419,7 +3420,7 @@ static double LaunchSpring(double seconds) {
                    dispatch_get_main_queue(), ^{
                        if (serial != _noticeSerial)
                            return;
-                       [UIView animateWithDuration:0.3
+                       [UIView animateWithDuration:YKReducedMotion() ? 0 : 0.2
                                         animations:^{
                                             _notice.alpha = 0;
                                         }];
