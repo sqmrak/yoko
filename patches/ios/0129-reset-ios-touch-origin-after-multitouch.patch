@@ -1,0 +1,19 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -204,9 +204,12 @@
+       _view->OnTouchEvent(std::move(*webTouchEvent));
+     }
+   }
+-  if (event.allTouches.count == 1) {
+-    _viewOffsetDuringTouchSequence.reset();
+-  }
++  // several fingers can lift in the same event, including on other views
++  for (UITouch* touch in [event touchesForView:self]) {
++    if (touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled)
++      return;
++  }
++  _viewOffsetDuringTouchSequence.reset();
+ }
+ 
+ - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
