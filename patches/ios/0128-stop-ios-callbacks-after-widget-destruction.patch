@@ -1,0 +1,104 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -135,13 +135,15 @@
+ }
+ 
+ - (void)layoutSubviews {
+-  CHECK(_view);
+   [super layoutSubviews];
++  if (!_view)
++    return;
+   _view->UpdateScreenInfo();
+ 
+   // TODO(dtapuska): This isn't correct, we need to figure out when the window
+   // gains/loses focus.
+-  _view->SetActive(true);
++  if (_view)
++    _view->SetActive(true);
+ }
+ 
+ - (ui::CALayerFrameSink*)frameSink {
+@@ -153,9 +155,10 @@
+ }
+ 
+ - (BOOL)becomeFirstResponder {
+-  CHECK(_view);
++  if (!_view)
++    return NO;
+   BOOL result = [super becomeFirstResponder];
+-  if (result || _view->CanBecomeFirstResponderForTesting()) {
++  if (_view && (result || _view->CanBecomeFirstResponderForTesting())) {
+     _view->OnFirstResponderChanged();
+   }
+   return result;
+@@ -170,8 +173,10 @@
+ }
+ 
+ - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+-  CHECK(_view);
+   for (UITouch* touch in touches) {
++    // dispatch of an earlier touch can close the tab
++    if (!_view)
++      return;
+     auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchStart, touch, event, self,
+         _viewOffsetDuringTouchSequence);
+@@ -188,8 +193,10 @@
+ }
+ 
+ - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+-  CHECK(_view);
+   for (UITouch* touch in touches) {
++    // dispatch of an earlier touch can close the tab
++    if (!_view)
++      return;
+     auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchEnd, touch, event, self,
+         _viewOffsetDuringTouchSequence);
+@@ -203,8 +210,10 @@
+ }
+ 
+ - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+-  CHECK(_view);
+   for (UITouch* touch in touches) {
++    // dispatch of an earlier touch can close the tab
++    if (!_view)
++      return;
+     auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchMove, touch, event, self,
+         _viewOffsetDuringTouchSequence);
+@@ -215,8 +224,10 @@
+ }
+ 
+ - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+-  CHECK(_view);
+   for (UITouch* touch in touches) {
++    // dispatch of an earlier touch can close the tab
++    if (!_view)
++      return;
+     auto webTouchEvent = input::WebTouchEventBuilder::Build(
+         blink::WebInputEvent::Type::kTouchCancel, touch, event, self,
+         _viewOffsetDuringTouchSequence);
+@@ -231,9 +242,9 @@
+                       ofObject:(id)object
+                         change:(NSDictionary*)change
+                        context:(void*)context {
+-  CHECK(_view);
+   if (context == kObservingContext) {
+-    _view->ContentInsetChanged();
++    if (_view)
++      _view->ContentInsetChanged();
+   } else {
+     [super observeValueForKeyPath:keyPath
+                          ofObject:object
+@@ -260,7 +271,8 @@
+ }
+ 
+ - (void)keyboardWillChangeFrame:(NSNotification*)notification {
+-  CHECK(_view);
++  if (!_view)
++    return;
+   UIWindow* window = self.window;
+   if (!window) {
+     _keyboardHeight = 0;
