@@ -200,6 +200,23 @@ class Resources(unittest.TestCase):
         self.assertIn("_addressField.rightViewMode = UITextFieldViewModeWhileEditing;", source)
         self.assertIn('IconButton(@"close", _theme.secondaryText, self, @selector(cancelAddress))', source)
 
+    def test_landscape_settings(self):
+        shell = ROOT / "engine/yoko_ios/shell"
+        screens = (shell / "yk_ui_internal.mm").read_text()
+        browser = (shell / "yk_browser_controller.mm").read_text()
+        info = plistlib.loads((ROOT / "app/Info.plist").read_bytes())
+        for side in ("Left", "Right"):
+            self.assertIn("UIInterfaceOrientationLandscape" + side,
+                          info["UISupportedInterfaceOrientations~ipad"])
+        self.assertIn("[self.topViewController shouldAutorotateToInterfaceOrientation:", screens)
+        self.assertIn("[self.browser shouldAutorotateToInterfaceOrientation:", screens)
+        for source, method in ((screens, "dismissViewControllerAnimated:"),
+                               (browser, "presentViewController:controller animated:")):
+            sheet = source.split("== UIModalPresentationFormSheet) {", 1)[1].split("}", 1)[0]
+            self.assertIn(method + "!YKReducedMotion()", sheet)
+            self.assertIn("return;", sheet)
+            self.assertNotIn("YKSettingsTransition", sheet)
+
     def test_settings_table(self):
         shell = ROOT / "engine/yoko_ios/shell"
         settings = (shell / "yk_settings.mm").read_text()

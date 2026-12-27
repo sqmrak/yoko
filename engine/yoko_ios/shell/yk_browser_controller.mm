@@ -3415,6 +3415,11 @@ static double LaunchSpring(double seconds) {
         UIViewController *root = [controller isKindOfClass:[UINavigationController class]]
             ? ((UINavigationController *)controller).topViewController : controller;
         BOOL custom = [root isKindOfClass:[YKScreenController class]] && ((YKScreenController *)root).settingsMotion;
+        // a transition on the window also snapshots the rotated page behind the sheet
+        if (custom && controller.modalPresentationStyle == UIModalPresentationFormSheet) {
+            [self presentViewController:controller animated:!YKReducedMotion() completion:nil];
+            return;
+        }
         if (custom)
             YKSettingsTransition(self.view.window, YES, NO);
         [self presentViewController:controller animated:NO completion:^{

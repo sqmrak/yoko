@@ -15,14 +15,28 @@ UIEdgeInsets YKSafeInsets(UIView *view) {
             insets = [value UIEdgeInsetsValue];
     } else if (view.window && ![UIApplication sharedApplication].statusBarHidden) {
         CGRect frame = [view convertRect:[UIApplication sharedApplication].statusBarFrame fromView:nil];
-        insets.top = MAX(0, CGRectGetMaxY(frame));
+        // a form sheet can sit entirely below the status bar
+        CGRect overlap = CGRectIntersection(view.bounds, frame);
+        if (!CGRectIsEmpty(overlap) && CGRectGetMinY(overlap) == CGRectGetMinY(view.bounds))
+            insets.top = CGRectGetHeight(overlap);
     }
     return insets;
 }
 
+@interface YKNavigationController : UINavigationController
+@end
+
+@implementation YKNavigationController
+
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation {
+    return [self.topViewController shouldAutorotateToInterfaceOrientation:orientation];
+}
+
+@end
+
 UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
     UINavigationController *navigation =
-        [[[UINavigationController alloc] initWithRootViewController:root] autorelease];
+        [[[YKNavigationController alloc] initWithRootViewController:root] autorelease];
     navigation.navigationBarHidden = YES;
     navigation.view.backgroundColor = theme.background;
     return navigation;
@@ -31,6 +45,11 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 @implementation YKScreenController {
     UIButton *_back;
     UILabel *_heading;
+}
+
+// iOS 5 asks the presented controller separately and defaults to portrait
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation {
+    return [self.browser shouldAutorotateToInterfaceOrientation:orientation];
 }
 
 - (void)viewDidLoad {
@@ -101,6 +120,10 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 
 - (void)closeSettings:(void (^)(void))completion {
     [self.view endEditing:YES];
+    if (self.navigationController.modalPresentationStyle == UIModalPresentationFormSheet) {
+        [self dismissViewControllerAnimated:!YKReducedMotion() completion:completion];
+        return;
+    }
     YKSettingsTransition(self.view.window, NO, NO);
     [self dismissViewControllerAnimated:NO completion:completion];
 }
