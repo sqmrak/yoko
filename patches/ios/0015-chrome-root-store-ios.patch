@@ -5,7 +5,7 @@ diff --git a/net/cert/ev_root_ca_metadata.h b/net/cert/ev_root_ca_metadata.h
  #include "net/base/net_export.h"
  #include "net/cert/x509_certificate.h"
  
-+// iOS verifies with Chromium's own roots, so it uses the same EV metadata.
++// include EV identifiers for the bundled root store
  #if BUILDFLAG(USE_NSS_CERTS) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || \
 -    BUILDFLAG(IS_FUCHSIA)
 +    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_IOS)
@@ -21,8 +21,8 @@ diff --git a/net/cert/internal/system_trust_store.cc b/net/cert/internal/system_
  
 +#elif BUILDFLAG(IS_IOS) && BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
 +
-+// iOS 5 to 8 carry none of today's public roots and an old system's verifier
-+// rejects current sites. Verify against the Chrome Root Store alone.
++// a chain trusted by Chromium can end at a root missing from iOS 5
++// use the same trust anchors on both slices
 +std::unique_ptr<SystemTrustStore> CreateSslSystemTrustStoreChromeRoot(
 +    std::unique_ptr<TrustStoreChrome> chrome_root) {
 +  return CreateChromeOnlySystemTrustStore(std::move(chrome_root));
@@ -31,18 +31,3 @@ diff --git a/net/cert/internal/system_trust_store.cc b/net/cert/internal/system_
  #endif
  
  }  // namespace net
-diff --git a/net/features.gni b/net/features.gni
---- a/net/features.gni
-+++ b/net/features.gni
-@@ -54,7 +54,10 @@
- 
-   # Platforms for which certificate verification can only be performed using
-   # the builtin cert verifier with the Chrome Root Store.
--  chrome_root_store_only = is_win || is_mac || is_linux || is_chromeos
-+  # 32-bit iOS systems know none of the current roots; the browser carries its
-+  # own, as Chrome does.
-+  chrome_root_store_only =
-+      is_win || is_mac || is_linux || is_chromeos || is_ios
- 
-   # DBSC is only supported on Windows, Linux and Mac for now.
-   enable_device_bound_sessions = is_win || is_linux || is_mac
