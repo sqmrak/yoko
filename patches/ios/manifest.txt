@@ -7,7 +7,7 @@ ca15fca1919ee21b4b02e7e601cb20e1f612f063f319488ca59515eb2c48e23b  0003-v8-ios-ar
 1a9fa4b66e36e489da750d869dd681eee38676bc011694ec1aceb886a1d15eb2  0007-viz-software-output-core-animation.patch
 5f6b92e1680cb6127f28d1b19d78ccbb4296c9d260f7596005c22292c8ae6bf2  0008-media-h264-only-and-videotoolbox-guards.patch
 a54a410b7d655d1cb50f0f4fa0d46157a39452c958684973911c64f18b89959a  0009-fonts-coretext-and-icu-time-zone.patch
-d678f5e92fb34ec5608c2596067e1292f4d4f7fc12ca6e85798362eddae11c9f  0010-ui-legacy-availability-and-audio.patch
+1cf8ec2b70db07a4c3a820468316296e99f6a98aa52856635f82c92a84e4fae0  0010-ui-legacy-availability-and-audio.patch
 6615d5ce5dad96b5cccd52266cbe3edf7938a604c59d2d780b19e5906e653f13  0011-web-view-and-date-controls-ios.patch
 3e1138749ad897339d9fc26215c74de063e3388ad58fa92d65270faa0a8932a4  0012-select-table-fallback-ios.patch
 b869805fdc87306c7f009e5b863ca0c575e304c7f18e7c44e1c6bf28f9e25657  0013-blink-armv7-abi-and-layout.patch

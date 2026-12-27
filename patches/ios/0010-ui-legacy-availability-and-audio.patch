@@ -8,8 +8,8 @@ diff --git a/components/memory_pressure/system_memory_pressure_evaluator_mac.cc 
 +#include "build/build_config.h"
 +
 +#if BUILDFLAG(IS_IOS)
-+// DISPATCH_SOURCE_TYPE_MEMORYPRESSURE is iOS 8's; the symbol is a weak import
-+// when the image is linked for an older system.
++// dyld must allow a missing memory pressure source on iOS 5 to 7
++// so UIKit can deliver the warning instead
 +extern "C" const struct dispatch_source_type_s
 +    _dispatch_source_type_memorypressure __attribute__((weak_import));
 +#endif
@@ -59,27 +59,27 @@ diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audi
  
 +namespace {
 +
-+// AVAudioSession gained routes in iOS 6, input selection in 7, category
-+// options in 6 and modes in 10. The iOS 5 properties are no longer declared
-+// in modern headers and are read by name.
-+bool SessionHasRoutes() {
-+  return [AVAudioSession instancesRespondToSelector:@selector(currentRoute)];
-+}
-+
-+bool SessionHasInputChoice() {
-+  return [AVAudioSession instancesRespondToSelector:@selector(availableInputs)];
-+}
-+
++// modern SDKs omit the iOS 5 hardware properties
 +double LegacySessionNumber(AVAudioSession* session, NSString* key) {
-+  return [[session valueForKey:key] doubleValue];
++  if (![session respondsToSelector:NSSelectorFromString(key)])
++    return 0;
++  NSNumber* value = [session valueForKey:key];
++  return value.doubleValue;
 +}
 +
++AVAudioSessionPortDescription* DefaultPort(AVAudioSession* session, bool input) {
++  if (![session respondsToSelector:@selector(currentRoute)])
++    return nil;
++  AVAudioSessionRouteDescription* route = session.currentRoute;
++  NSArray* ports = input ? route.inputs : route.outputs;
++  return ports.count ? [ports objectAtIndex:0] : nil;
++}
 +}  // namespace
 +
  // The constant below is taken from:
  // https://source.chromium.org/chromium/chromium/src/+/main:third_party/webrtc/sdk/objc/components/audio/RTCAudioSessionConfiguration.m
  const int kRTCAudioSessionPreferredNumberOfChannels = 1;
-@@ -44,15 +63,31 @@
+@@ -44,15 +63,33 @@
    category = AVAudioSessionCategoryPlayback;
  #endif
  
@@ -87,28 +87,30 @@ diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audi
 -                        mode:AVAudioSessionModeDefault
 -                     options:options
 -                       error:&error];
-+  if (@available(iOS 10, *)) {
-+    [audio_session setCategory:category
-+                          mode:AVAudioSessionModeDefault
-+                       options:options
-+                         error:&error];
-+  } else if ([audio_session
-+                 respondsToSelector:@selector(setCategory:withOptions:error:)]) {
-+    [audio_session
-+        setCategory:category
-+        withOptions:options & ~AVAudioSessionCategoryOptionAllowBluetoothA2DP
-+              error:&error];
++  BOOL configured;
++  if (![audio_session respondsToSelector:@selector(setCategory:withOptions:error:)]) {
++    configured = [audio_session setCategory:category error:&error];
++  } else if (@available(iOS 10, *)) {
++    configured = [audio_session setCategory:category
++                                      mode:AVAudioSessionModeDefault
++                                   options:options
++                                     error:&error];
 +  } else {
-+    [audio_session setCategory:category error:&error];
++    // Bluetooth A2DP became a category option in iOS 10
++    options &= ~AVAudioSessionCategoryOptionAllowBluetoothA2DP;
++    configured = [audio_session setCategory:category withOptions:options error:&error];
 +  }
++  if (!configured && !error)
++    NSLog(@"Audio session rejected category %@", category);
    if (error) {
      NSLog(@"Failed to set audio session category with error: %@.",
            error.localizedDescription);
    }
  
-+  if (!SessionHasInputChoice()) {
++  if (![audio_session respondsToSelector:@selector(availableInputs)]) {
 +    // iOS 5 and 6 have no input ports or channel preference.
-+    [audio_session setActive:YES error:nil];
++    if (![audio_session setActive:YES error:&error])
++      NSLog(@"Audio session activation failed: %@", error);
 +    return;
 +  }
 +
@@ -119,34 +121,34 @@ diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audi
  
  bool AudioSessionManagerIOS::HasAudioHardware(bool is_input) {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (!SessionHasRoutes()) {
++  if (![audio_session respondsToSelector:@selector(currentRoute)]) {
 +    return !is_input ||
 +           LegacySessionNumber(audio_session, @"inputIsAvailable") != 0;
 +  }
    AVAudioSessionRouteDescription* route = [audio_session currentRoute];
    if (is_input) {
      // Search for an audio input hardware.
-@@ -161,6 +200,9 @@
+@@ -161,7 +200,6 @@
  
  std::string AudioSessionManagerIOS::GetDefaultOutputDeviceID() {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (!SessionHasRoutes()) {
-+    return std::string();
-+  }
-   AVAudioSessionPortDescription* currentOutput =
-       [audio_session currentRoute].outputs.firstObject;
-   return base::SysNSStringToUTF8([currentOutput portName]);
-@@ -168,6 +210,9 @@
+-  AVAudioSessionPortDescription* currentOutput =
+-      [audio_session currentRoute].outputs.firstObject;
+-  return base::SysNSStringToUTF8([currentOutput portName]);
++  auto* port = DefaultPort(audio_session, false);
++  return port ? base::SysNSStringToUTF8(port.portName) : std::string();
+ }
+@@ -168,7 +206,6 @@
  
  std::string AudioSessionManagerIOS::GetDefaultInputDeviceID() {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (!SessionHasRoutes()) {
-+    return std::string();
-+  }
-   AVAudioSessionPortDescription* currentInput =
-       [audio_session currentRoute].inputs.firstObject;
-   return base::SysNSStringToUTF8([currentInput portName]);
-@@ -175,33 +220,53 @@
+-  AVAudioSessionPortDescription* currentInput =
+-      [audio_session currentRoute].inputs.firstObject;
+-  return base::SysNSStringToUTF8([currentInput portName]);
++  auto* port = DefaultPort(audio_session, true);
++  return port ? base::SysNSStringToUTF8(port.portName) : std::string();
+ }
+@@ -175,33 +212,53 @@
  
  double AudioSessionManagerIOS::HardwareSampleRate() {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
@@ -201,7 +203,7 @@ diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audi
      BOOL success = [audio_session setInputGain:volume error:nil];
      return success;
    }
-@@ -220,12 +285,16 @@
+@@ -220,12 +277,16 @@
  
  bool AudioSessionManagerIOS::IsInputGainSettable() {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
@@ -213,23 +215,25 @@ diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audi
  // private
  void AudioSessionManagerIOS::GetAudioInputDeviceInfo(
      media::AudioDeviceNames* device_names) {
-+  if (!SessionHasInputChoice()) {
++  if (![AVAudioSession.sharedInstance respondsToSelector:@selector(availableInputs)]) {
 +    return;
 +  }
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
    // Find the desired input port
    NSArray* inputs = [audio_session availableInputs];
-@@ -245,6 +314,10 @@
+@@ -245,7 +306,10 @@
  
  void AudioSessionManagerIOS::GetAudioOutputDeviceInfo(
      media::AudioDeviceNames* device_names) {
-+  if (!SessionHasRoutes()) {
+   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  AVAudioSessionPortDescription* currentOutput =
+-      [audio_session currentRoute].outputs.firstObject;
++  auto* currentOutput = DefaultPort(audio_session, false);
++  if (!currentOutput) {
 +    device_names->push_front(media::AudioDeviceName::CreateDefault());
 +    return;
 +  }
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-   AVAudioSessionPortDescription* currentOutput =
-       [audio_session currentRoute].outputs.firstObject;
+   device_names->emplace_back(
 diff --git a/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm b/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm
 --- a/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm
 +++ b/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm
@@ -238,7 +242,7 @@ diff --git a/services/device/public/cpp/geolocation/system_geolocation_source_ap
  
  void SystemGeolocationSourceApple::RequestPermission() {
 -  [location_manager_ requestWhenInUseAuthorization];
-+  // Before iOS 8 starting the updates is the only request there is.
++  // starting location updates prompts for permission before iOS 8
 +  if ([location_manager_
 +          respondsToSelector:@selector(requestWhenInUseAuthorization)]) {
 +    [location_manager_ requestWhenInUseAuthorization];
@@ -331,20 +335,18 @@ diff --git a/ui/display/ios/screen_ios.mm b/ui/display/ios/screen_ios.mm
    }
  
    return self;
-@@ -72,6 +80,12 @@
+@@ -72,6 +80,10 @@
  #if BUILDFLAG(IS_IOS_APP_EXTENSION)
    return [NSArray<UIScreen*> array];
  #else
-+  // UIApplication.connectedScenes and UIScene are iOS 13's. Before them the
-+  // application has its one screen.
-+  if (@available(iOS 13, *)) {
-+  } else {
++  // before iOS 13 there are no scenes to enumerate
++  if (![UIApplication.sharedApplication respondsToSelector:@selector(connectedScenes)]) {
 +    return @[ UIScreen.mainScreen ];
 +  }
    NSMutableSet<UIScreen*>* screens = [NSMutableSet set];
    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
      auto* window_scene = base::apple::ObjCCastStrict<UIWindowScene>(scene);
-@@ -102,7 +116,17 @@
+@@ -102,7 +114,17 @@
      }
  
      const int64_t display_id = 0;
@@ -356,7 +358,7 @@ diff --git a/ui/display/ios/screen_ios.mm b/ui/display/ios/screen_ios.mm
 +    if (bounds.size.width < bounds.size.height &&
 +        UIInterfaceOrientationIsLandscape(
 +            [UIApplication sharedApplication].statusBarOrientation)) {
-+      bounds = CGRectMake(0, 0, bounds.size.height, bounds.size.width);
++      bounds.size = CGSizeMake(bounds.size.height, bounds.size.width);
 +    }
 +#endif
 +    Display display(display_id, gfx::Rect(bounds));
@@ -366,26 +368,16 @@ diff --git a/ui/display/ios/screen_ios.mm b/ui/display/ios/screen_ios.mm
 diff --git a/ui/events/devices/input_device_observer_ios.mm b/ui/events/devices/input_device_observer_ios.mm
 --- a/ui/events/devices/input_device_observer_ios.mm
 +++ b/ui/events/devices/input_device_observer_ios.mm
-@@ -43,6 +43,11 @@
+@@ -43,6 +43,12 @@
  }
  
  - (void)start {
-+  // GCMouse and its notification names are iOS 14's and are null/weak below.
-+  if (@available(iOS 14, *)) {
-+  } else {
++  // a nil name registers for unrelated events on iOS 5
++  if (!NSClassFromString(@"GCMouse") || !&GCMouseDidConnectNotification ||
++      !&GCMouseDidDisconnectNotification || !GCMouseDidConnectNotification ||
++      !GCMouseDidDisconnectNotification) {
 +    return;
 +  }
    if (++_startCount > 1) {
-     return;
-   }
-@@ -60,6 +65,10 @@
- }
- 
- - (void)stop {
-+  if (@available(iOS 14, *)) {
-+  } else {
-+    return;
-+  }
-   if (!_startCount || --_startCount) {
      return;
    }
