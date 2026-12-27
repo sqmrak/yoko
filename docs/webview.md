@@ -5,17 +5,11 @@ the window and the application delegate. each view owns one WebContents.
 the views share a browser context, cookies and site data. the renderer has
 the same access to the process as the host. see [limits](limits.md).
 
-## build and link
+## use the prebuilt SDK
 
-use the [engine toolchain](build.md) and build each architecture you ship.
-
-```bash
-meow build web-armv7
-meow build web-arm64
-```
-
-each target writes to `build/lib/web/<arch>/`. add that directory to the
-header and library search paths and link with `-lyoko -framework UIKit`.
+[download the 1.2.0 SDK](https://github.com/sqmrak/yoko/releases/download/v1.2.0-stable/Yoko-v1.2.0-stable-sdk.zip) and unzip it.
+`Yoko/libyoko.dylib` contains armv7 and arm64. use the `Yoko` directory
+for the header and library search paths and link with `-lyoko -framework UIKit`.
 put `libyoko.dylib` in the host's `Frameworks/`, add
 `-Wl,-rpath,@executable_path/Frameworks` and sign the library with the app.
 the host must allow embedded dynamic libraries. copy `icudtl.dat`,
@@ -54,3 +48,9 @@ HTTPS. a true result means the navigation started. use `canGoBack`,
 navigation. removing the view and releasing the last reference closes the
 page. the embedded engine uses the interpreter and opens no browser window.
 it shares the process command line and uses the host's [data paths](data.md).
+
+## build from source
+
+to change the engine, use the [engine toolchain](build.md) and run
+`meow build web-armv7 web-arm64`. each target writes the header, library
+and data to `build/lib/web/<arch>/`.

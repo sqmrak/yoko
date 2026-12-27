@@ -7,6 +7,9 @@ Chromium types.
 
 ## link libyoko
 
+use `core/libyoko.a` and the headers in `core/` from the [prebuilt SDK](webview.md)
+or build the archive from source.
+
 run `meow build libyoko` with the iOS toolchain and both SDKs installed.
 the universal archive is `build/lib/libyoko.a`. for one architecture run
 `meow build yoko-core --slice armv7` or `meow build yoko-core --slice arm64`.
