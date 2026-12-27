@@ -1,0 +1,13 @@
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender_impl.cc b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender_impl.cc
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender_impl.cc
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_rtp_sender_impl.cc
+@@ -387,7 +387,8 @@
+   void SetStreamsOnSignalingThread(const Vector<String>& stream_ids) {
+     DCHECK(signaling_task_runner_->BelongsToCurrentThread());
+     std::vector<std::string> ids;
+-    for (auto stream_id : stream_ids)
++    ids.reserve(stream_ids.size());
++    for (const auto& stream_id : stream_ids)
+       ids.emplace_back(stream_id.Utf8());
+ 
+     webrtc_sender_->SetStreams(std::move(ids));
