@@ -91,17 +91,26 @@ the defaults are under `build/engine`; every root can be moved:
 
 ## performance inputs
 
-set `YOKO_PGO=use` with `YOKO_PGO_PROFILE_ARMV7` and `YOKO_PGO_PROFILE_ARM64`
-for a combined build. each slice falls back to `YOKO_PGO_PROFILE` when its own
-variable is unset. the arm64 PGO build uses ThinLTO. armv7 keeps native objects
-because the cctools linker cannot read clang 23 summary version 13.
+build the engine objects first, then link both executables with their own
+order files. the second command reuses the same ninja directories.
 
-set `YOKO_ORDER=use` with `YOKO_ORDER_FILE` for the matching slice.
-[pgo/README.md](../pgo/README.md) describes `tools/engine/pgo.py`,
-which prepares a profile from the release's Linux and Android files, and
-[order/README.md](../order/README.md) describes `tools/engine/order.py`, which
-ranks the functions present in a symbol list by that profile. neither profile
-nor order file is committed. ANGLE's OpenGL ES path and the armv7 FFmpeg
+```bash
+meow build engines-fast
+YOKO_PGO=use YOKO_ORDER=use meow build engine-armv7 engine-arm64
+```
+
+keep both variables set when building packages. without them the package
+steps use the baseline GN arguments. `meow build engine-profiles` prepares
+only the profiles. arm64 uses ThinLTO with PGO. armv7 keeps native objects
+because cctools cannot read clang 23 summary version 13.
+
+the default files live in `build/engine/optimized` as `<slice>.profdata`
+and `<slice>.order`. override them with `YOKO_PGO_PROFILE_ARMV7`,
+`YOKO_PGO_PROFILE_ARM64`, `YOKO_ORDER_FILE_ARMV7` or `YOKO_ORDER_FILE_ARM64`.
+the unsuffixed variables apply to either slice without an override.
+see [profiles](../pgo/README.md) and [function order](../order/README.md).
+
+ANGLE's OpenGL ES path and the armv7 FFmpeg
 configuration are part of the patched build by default. `YOKO_ANGLE_GL=0` and
 `YOKO_MEDIA_FFMPEG=0` are not removal switches: the GN arguments carry `true`;
 change `args/ios-*.gn` for a foundation build without them.

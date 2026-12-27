@@ -39,32 +39,32 @@ def llvm_tool(engine, name):
     raise OrderError("%s is missing" % name)
 
 
-def read_symbols(path, tool):
+def read_symbols(path, tool, candidates):
     symbols = set()
     if path.is_file() and path.suffix != ".o":
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             parts = line.split()
-            if parts:
+            if parts and parts[-1] in candidates:
                 symbols.add(parts[-1])
         if not symbols:
-            raise OrderError("no symbols in %s" % path)
+            raise OrderError("no profiled symbols in %s" % path)
         return symbols
     paths = sorted(path.rglob("*.o")) if path.is_dir() else [path]
     if not paths:
         raise OrderError("no object files in %s" % path)
-    for obj in paths:
+    for start in range(0, len(paths), 64):
         result = subprocess.run(
-            [str(tool), "--defined-only", "--format=just-symbols", str(obj)],
+            [str(tool), "--defined-only", "--format=just-symbols", *paths[start:start + 64]],
             check=False, capture_output=True, text=True,
         )
         if result.returncode != 0:
-            continue
+            raise OrderError("llvm-nm failed: %s" % result.stderr.strip())
         for name in result.stdout.splitlines():
             name = name.strip()
-            if name:
+            if name in candidates:
                 symbols.add(name)
     if not symbols:
-        raise OrderError("no defined symbols in %s" % path)
+        raise OrderError("no profiled symbols in %s" % path)
     return symbols
 
 
@@ -126,23 +126,21 @@ def main():
     target = Path(args.out).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
     nm = llvm_tool(engine, "llvm-nm")
-    symbols = read_symbols(Path(args.symbols).expanduser(), nm)
     scores = profile_scores(profile, llvm_tool(engine, "llvm-profdata"), args.top)
-    by_name = {}
-    for symbol in symbols:
-        by_name.setdefault(symbol, symbol)
-        if symbol.startswith("_"):
-            by_name.setdefault(symbol[1:], symbol)
+    candidates = set(scores)
+    candidates.update("_" + name for name in scores)
+    symbols = read_symbols(Path(args.symbols).expanduser(), nm, candidates)
     ranked = []
-    for name, score in scores.items():
-        mach = by_name.get(name)
-        if mach:
-            ranked.append((score, mach))
+    for symbol in symbols:
+        score = scores.get(symbol[1:]) if symbol.startswith("_") else None
+        ranked.append((scores[symbol] if score is None else score, symbol))
     ranked.sort(key=lambda item: (-item[0], item[1]))
-    with target.open("w", encoding="utf-8") as output:
+    temporary = target.with_name(target.name + ".partial")
+    with temporary.open("w", encoding="utf-8") as output:
         output.write("# yoko order file: hot functions from %s\n" % profile.name)
         for _, name in ranked:
             output.write(name + "\n")
+    temporary.replace(target)
     print("yoko: wrote %s with %d symbols" % (target, len(ranked)), flush=True)
 
 

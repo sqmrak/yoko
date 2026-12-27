@@ -91,8 +91,7 @@ outputs = ["${ENGINE_WORK}/setup.json"]
 env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
 # the patch manifest pins the order and sha256 of every patches/ios entry.
-# after adding a patch run tools/engine/prepare.py --write-manifest, review
-# the order, then build; the pristine copies live under build/engine/patch-state
+# update the matching digest before replaying the series
 [step.engine-prepare]
 run = [["python3", "-B", "tools/engine/prepare.py"]]
 needs = ["engine-setup"]
@@ -117,22 +116,41 @@ stamp = "${ENGINE_WORK}/engines-check.stamp"
 inputs = ["args/ios-*.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_SRC}/.yoko-prepared"]
 env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
-# the PGO profile and order file are used only when YOKO_PGO=use and
-# YOKO_ORDER=use are set together with their file variables. the templates
-# default to chrome_pgo_phase = 0 and no order file
+[step.engine-profiles]
+run = [
+  ["python3", "-B", "tools/engine/pgo.py", "--slice", "armv7", "--out", "${ENGINE_WORK}/optimized/armv7.profdata"],
+  ["python3", "-B", "tools/engine/pgo.py", "--slice", "arm64", "--out", "${ENGINE_WORK}/optimized/arm64.profdata"],
+]
+needs = ["engine-fetch"]
+inputs = ["tools/engine/pgo.py", "tools/engine/common.py", "${ENGINE_SRC}/.yoko-fetch-ok"]
+outputs = ["${ENGINE_WORK}/optimized/armv7.profdata", "${ENGINE_WORK}/optimized/arm64.profdata"]
+env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}" }
+
+[step.engines-fast]
+run = [
+  ["python3", "-B", "tools/engine/build.py", "--engines"],
+  ["python3", "-B", "tools/engine/order.py", "--profile", "${ENGINE_WORK}/optimized/armv7.profdata", "--symbols", "${ENGINE_SRC}/out/yoko-armv7/obj", "--out", "${ENGINE_WORK}/optimized/armv7.order"],
+  ["python3", "-B", "tools/engine/order.py", "--profile", "${ENGINE_WORK}/optimized/arm64.profdata", "--symbols", "${ENGINE_SRC}/out/yoko-arm64/obj", "--out", "${ENGINE_WORK}/optimized/arm64.order"],
+]
+needs = ["engine-profiles", "engine-prepare"]
+keep = true
+outputs = ["${ENGINE_WORK}/optimized/armv7.order", "${ENGINE_WORK}/optimized/arm64.order"]
+inputs = ["tools/engine/order.py", "${ENGINE_WORK}/optimized/*.profdata", "args/ios-*.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_SRC}/.yoko-prepared"]
+env = { YOKO_PGO_PROFILE_ARM64 = "${ENGINE_WORK}/optimized/arm64.profdata", YOKO_PGO_PROFILE_ARMV7 = "${ENGINE_WORK}/optimized/armv7.profdata", YOKO_PGO = "use", YOKO_ORDER = "off", YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
 [step.engine-armv7]
 run = [["python3", "-B", "tools/engine/build.py", "--slice", "armv7"]]
 needs = ["engine-prepare"]
-inputs = ["args/ios-armv7.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
+inputs = ["${ENGINE_WORK}/optimized/armv7.*", "args/ios-armv7.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
 outputs = ["${ARTIFACTS}/armv7/Yoko", "${ARTIFACTS}/armv7/content_shell.pak", "${ARTIFACTS}/armv7/icudtl.dat"]
-env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+env = { YOKO_ORDER_FILE_ARMV7 = "${YOKO_ORDER_FILE_ARMV7:-${YOKO_ORDER_FILE:-${ENGINE_WORK}/optimized/armv7.order}}", YOKO_PGO_PROFILE_ARMV7 = "${YOKO_PGO_PROFILE_ARMV7:-${YOKO_PGO_PROFILE:-${ENGINE_WORK}/optimized/armv7.profdata}}", YOKO_PGO = "${YOKO_PGO:-off}", YOKO_ORDER = "${YOKO_ORDER:-off}", YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
 [step.engine-arm64]
 run = [["python3", "-B", "tools/engine/build.py", "--slice", "arm64"]]
 needs = ["engine-prepare"]
-inputs = ["args/ios-arm64.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
+inputs = ["${ENGINE_WORK}/optimized/arm64.*", "args/ios-arm64.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
 outputs = ["${ARTIFACTS}/arm64/Yoko", "${ARTIFACTS}/arm64/content_shell.pak", "${ARTIFACTS}/arm64/icudtl.dat"]
-env = { YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+env = { YOKO_ORDER_FILE_ARM64 = "${YOKO_ORDER_FILE_ARM64:-${YOKO_ORDER_FILE:-${ENGINE_WORK}/optimized/arm64.order}}", YOKO_PGO_PROFILE_ARM64 = "${YOKO_PGO_PROFILE_ARM64:-${YOKO_PGO_PROFILE:-${ENGINE_WORK}/optimized/arm64.profdata}}", YOKO_PGO = "${YOKO_PGO:-off}", YOKO_ORDER = "${YOKO_ORDER:-off}", YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
 
 # the rootless deb needs a writable container when launched by SpringBoard
 
@@ -307,7 +325,7 @@ inputs = ["tests/test_ui_resources.py", "meow.toml", "engine/yoko_ios/shell/yk_b
 
 [test.incremental]
 run = ["python3", "-B", "tests/test_incremental.py"]
-inputs = ["tests/test_incremental.py", "tools/engine/builtins.py", "tools/engine/build.py", "tools/engine/prepare.py", "tools/engine/common.py"]
+inputs = ["tests/test_incremental.py", "tools/engine/pgo.py", "tools/engine/order.py", "tools/engine/fetch.py", "tools/engine/builtins.py", "tools/engine/build.py", "tools/engine/prepare.py", "tools/engine/common.py"]
 
 [test.toolbar]
 src = ["tests/test_toolbar.c"]

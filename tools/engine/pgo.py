@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """prepare a PGO profile for one slice from the Chromium release profiles
 
-the tree's Linux profile has 64-bit C++ names. the 32-bit ARM slice adds the
-Android 32-bit profile named by the same Chromium release. both are merged by
-the compiler's llvm-profdata. the result is an input to build.py's explicit
-YOKO_PGO=use path; no file beside the tree changes a build by itself.
+arm64 uses the mac arm profile. armv7 combines Linux and Android arm32.
 """
 
 import argparse
@@ -44,12 +41,24 @@ def profile_name(engine, name_file):
     if not path.is_file():
         raise PgoError("%s is missing" % path)
     value = path.read_text(encoding="utf-8").strip()
-    if not value:
-        raise PgoError("%s is empty" % path)
+    if Path(value).name != value or not value.endswith(".profdata"):
+        raise PgoError("invalid profile name in %s" % path)
     return value
 
 
-def download(url, destination):
+# these digests belong to the profiles named by the pinned Chromium source
+PROFILE_SHA256 = {
+    "armv7": "4ca255b3fb6d94252d2fa3c9341dcd6df9d1bec6d4eefa8218cd57eb5de7d2e2",
+    "arm64": "08d054254c40f1728ad74db8044f6d49a20fa059c5a9b17ba330c003baea1b1d",
+}
+
+
+def verify(path, arch):
+    if common.sha256_file(path) != PROFILE_SHA256[arch]:
+        raise PgoError("profile sha256 mismatch: %s" % path)
+
+
+def download(url, destination, arch):
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(destination.name + ".partial")
     try:
@@ -57,8 +66,7 @@ def download(url, destination):
         with urllib.request.urlopen(request, timeout=180) as response:
             with partial.open("wb") as output:
                 shutil.copyfileobj(response, output, 1024 * 1024)
-        if partial.stat().st_size == 0:
-            raise PgoError("downloaded profile is empty: %s" % url)
+        verify(partial, arch)
         partial.replace(destination)
     except Exception:
         partial.unlink(missing_ok=True)
@@ -70,7 +78,7 @@ def main():
     parser.add_argument("--slice", choices=("armv7", "arm64"), required=True)
     parser.add_argument("--out", help="output .profdata; default pgo/<slice>.profdata")
     parser.add_argument("--linux-only", action="store_true",
-                        help="do not add the Android profile on armv7")
+                        help="use only the bundled Linux profile")
     args = parser.parse_args()
 
     engine = common.layout()
@@ -80,19 +88,21 @@ def main():
     out = Path(args.out).expanduser() if args.out else engine.root / "pgo" / ("%s.profdata" % args.slice)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    linux_name = profile_name(engine, "linux.pgo.txt")
-    linux = engine.src / "chrome" / "build" / "pgo_profiles" / linux_name
-    if not linux.is_file():
-        raise PgoError("%s is missing" % linux)
-
-    inputs = [linux]
-    if args.slice == "armv7" and not args.linux_only:
-        android_name = profile_name(engine, "android-arm32.pgo.txt")
-        cache = engine.work / "pgo-cache" / android_name
-        if not cache.is_file():
-            url = "https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/" + android_name
-            print("yoko: downloading %s" % android_name, flush=True)
-            download(url, cache)
+    inputs = []
+    if args.linux_only or args.slice == "armv7":
+        linux = engine.src / "chrome" / "build" / "pgo_profiles" / profile_name(engine, "linux.pgo.txt")
+        if not linux.is_file():
+            raise PgoError("%s is missing" % linux)
+        inputs.append(linux)
+    if not args.linux_only:
+        name = profile_name(engine, "android-arm32.pgo.txt" if args.slice == "armv7" else "mac-arm.pgo.txt")
+        cache = engine.work / "pgo-cache" / name
+        if cache.is_file():
+            verify(cache, args.slice)
+        else:
+            url = "https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/" + name
+            print("yoko: downloading %s" % name, flush=True)
+            download(url, cache, args.slice)
         inputs.append(cache)
 
     temporary = out.with_name(out.name + ".partial")

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "engine"))
 import build
 import prepare
+import order
+import fetch
+import pgo
 
 
 class CompilerRuntime(unittest.TestCase):
@@ -45,20 +49,48 @@ class CompilerRuntime(unittest.TestCase):
 
 
 class ProfileArguments(unittest.TestCase):
+    def test_empty_fetch_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory)
+            engine = SimpleNamespace(src=src, tarball=None, dl=src)
+            with patch.object(fetch.common, "layout", return_value=engine), patch.object(sys, "argv", ["fetch", "--dry-run"]):
+                fetch.main()
+                (src / "existing").touch()
+                with self.assertRaises(fetch.FetchError):
+                    fetch.main()
+
+    def test_profile_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "symbols"
+            path.write_text("T __Z3foov\nT _other\n")
+            self.assertEqual(order.read_symbols(path, None, {"__Z3foov"}), {"__Z3foov"})
+            with self.assertRaises(order.OrderError):
+                order.read_symbols(path, None, {"missing"})
+            with self.assertRaises(pgo.PgoError):
+                pgo.verify(path, "arm64")
+
     def test_slice_profiles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             paths = SimpleNamespace(link_sdk=root, crt_dir=root)
             engine = SimpleNamespace(root=Path(__file__).resolve().parents[1], theos=root,
                                      compile_sdk=root, slice=lambda name: paths)
-            profiles = {"YOKO_PGO": "use"}
+            profiles = {"YOKO_PGO": "use", "YOKO_ORDER": "use"}
             for arch in ("armv7", "arm64"):
                 path = root / (arch + ".profdata")
                 path.write_bytes(b"fixture")
+                order_path = root / (arch + ".order")
+                order_path.write_text("_foo")
+                profiles["YOKO_ORDER_FILE_" + arch.upper()] = str(order_path)
                 profiles["YOKO_PGO_PROFILE_" + arch.upper()] = str(path)
             with patch.object(build, "sdk_version", return_value="16.5"), patch.dict(os.environ, profiles, clear=True):
                 for arch in ("armv7", "arm64"):
                     args = build.render_args(engine, arch)
+                    if arch == "armv7":
+                        self.assertIn('yoko_startup_object = "' + str(root / "crt1.3.1.o") + '"', args)
+                    else:
+                        self.assertNotIn("yoko_startup_object", args)
+                    self.assertIn('yoko_order_file = "' + str(root / (arch + ".order")) + '"', args)
                     self.assertIn('pgo_data_path = "' + str(root / (arch + ".profdata")) + '"', args)
                     self.assertEqual(args.count("chrome_pgo_phase ="), 1)
                     self.assertIn("chrome_pgo_phase = 2", args)
@@ -131,6 +163,18 @@ build yoko_ios$:yoko: phony Yoko
         self.compile(True)
         self.assertTrue((self.out / "engine.o").is_file())
 
+    def test_resume_failed_generation(self):
+        self.engine.gn = shutil.which("false")
+        (self.out / "args.gn").write_text("old\n")
+        for _ in range(2):
+            with self.assertRaises(build.BuildError):
+                self.compile(True)
+            self.assertFalse((self.out / "engine.o").exists())
+        self.engine.gn = shutil.which("true")
+        self.compile(True)
+        self.assertFalse((self.out / ".yoko-gn-pending").exists())
+        self.assertTrue((self.out / "engine.o").is_file())
+
     def test_failed_build(self):
         (self.overlay / "engine.c").unlink()
         prepare.import_overlay(self.engine)
@@ -138,6 +182,12 @@ build yoko_ios$:yoko: phony Yoko
             self.compile(True)
         self.assertIn("engine.c", (self.engine.work / "engine-arm64.log").read_text())
         self.assertFalse(self.engine.artifacts.exists())
+        (self.overlay / "engine.c").write_text("int value(void) { return 7; }\n")
+        prepare.import_overlay(self.engine)
+        self.compile(True)
+        previous = self.engine.work / "engine-arm64.previous.log"
+        self.assertIn("engine.c", previous.read_text())
+        self.assertTrue((self.out / "engine.o").is_file())
 
 
 if __name__ == "__main__":
