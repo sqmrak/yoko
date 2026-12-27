@@ -3,10 +3,8 @@
 #import <UIKit/UIKit.h>
 
 #include <memory>
-#include <set>
 
 #include "base/functional/bind.h"
-#include "base/no_destructor.h"
 #if defined(__arm__) && !defined(__arm64__)
 #include "base/logging.h"
 #include "partition_alloc/page_allocator.h"
@@ -31,73 +29,63 @@
 
 namespace content {
 
-struct ShellPlatformDelegate::ShellData {};
-struct ShellPlatformDelegate::PlatformData {
-    std::set<content::Shell *> fullscreen;
+struct ShellPlatformDelegate::ShellData {
+    bool fullscreen = false;
 };
 
 namespace {
 
-class OrientationDelegate : public content::ScreenOrientationDelegate {
-public:
-    bool FullScreenRequired(content::WebContents *contents) override {
-        (void)contents;
-        return true;
+NSUInteger OrientationMask(device::mojom::ScreenOrientationLockType lock) {
+    using Lock = device::mojom::ScreenOrientationLockType;
+    switch (lock) {
+    case Lock::DEFAULT:
+        return 0;
+    case Lock::ANY:
+        return UIInterfaceOrientationMaskAll;
+    case Lock::LANDSCAPE:
+        return UIInterfaceOrientationMaskLandscape;
+    case Lock::LANDSCAPE_PRIMARY:
+        return UIInterfaceOrientationMaskLandscapeRight;
+    case Lock::LANDSCAPE_SECONDARY:
+        return UIInterfaceOrientationMaskLandscapeLeft;
+    case Lock::PORTRAIT:
+        return UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown;
+    case Lock::PORTRAIT_SECONDARY:
+        return UIInterfaceOrientationMaskPortraitUpsideDown;
+    case Lock::NATURAL:
+    case Lock::PORTRAIT_PRIMARY:
+        return UIInterfaceOrientationMaskPortrait;
     }
-
-    void Lock(content::WebContents *contents,
-              device::mojom::ScreenOrientationLockType lock) override {
-        NSUInteger mask = 0;
-        switch (lock) {
-        case device::mojom::ScreenOrientationLockType::PORTRAIT_PRIMARY:
-        case device::mojom::ScreenOrientationLockType::NATURAL:
-            mask = UIInterfaceOrientationMaskPortrait;
-            break;
-        case device::mojom::ScreenOrientationLockType::PORTRAIT_SECONDARY:
-            mask = UIInterfaceOrientationMaskPortraitUpsideDown;
-            break;
-        case device::mojom::ScreenOrientationLockType::LANDSCAPE_PRIMARY:
-            mask = UIInterfaceOrientationMaskLandscapeRight;
-            break;
-        case device::mojom::ScreenOrientationLockType::LANDSCAPE_SECONDARY:
-            mask = UIInterfaceOrientationMaskLandscapeLeft;
-            break;
-        case device::mojom::ScreenOrientationLockType::LANDSCAPE:
-            mask = UIInterfaceOrientationMaskLandscape;
-            break;
-        case device::mojom::ScreenOrientationLockType::PORTRAIT:
-            mask = UIInterfaceOrientationMaskPortrait |
-                   UIInterfaceOrientationMaskPortraitUpsideDown;
-            break;
-        case device::mojom::ScreenOrientationLockType::ANY:
-            mask = UIInterfaceOrientationMaskAll;
-            break;
-        case device::mojom::ScreenOrientationLockType::DEFAULT:
-            break;
-        }
-        content::Shell *shell = content::Shell::FromWebContents(contents);
-        [[YKBrowserController sharedController] lockOrientations:mask
-                                                        forShell:shell];
-    }
-
-    bool ScreenOrientationProviderSupported(
-        content::WebContents *contents) override {
-        (void)contents;
-        return [UIDevice currentDevice].userInterfaceIdiom ==
-               UIUserInterfaceIdiomPhone;
-    }
-
-    void Unlock(content::WebContents *contents) override {
-        content::Shell *shell = content::Shell::FromWebContents(contents);
-        [[YKBrowserController sharedController] lockOrientations:0
-                                                        forShell:shell];
-    }
-};
+    return 0;
+}
 
 }  // namespace
 
+struct ShellPlatformDelegate::PlatformData final : ScreenOrientationDelegate {
+    bool FullScreenRequired(WebContents *) override { return true; }
+
+    bool ScreenOrientationProviderSupported(WebContents *) override {
+        return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+    }
+
+    void Lock(WebContents *contents, device::mojom::ScreenOrientationLockType lock) override {
+        Shell *shell = Shell::FromWebContents(contents);
+        if (shell)
+            [[YKBrowserController sharedController] lockOrientations:OrientationMask(lock)
+                                                            forShell:shell];
+    }
+
+    void Unlock(WebContents *contents) override {
+        Lock(contents, device::mojom::ScreenOrientationLockType::DEFAULT);
+    }
+};
+
 ShellPlatformDelegate::ShellPlatformDelegate() = default;
-ShellPlatformDelegate::~ShellPlatformDelegate() = default;
+
+ShellPlatformDelegate::~ShellPlatformDelegate() {
+    if (platform_)
+        ScreenOrientationProvider::SetDelegate(nullptr);
+}
 
 void ShellPlatformDelegate::Initialize(const gfx::Size &default_window_size) {
     (void)default_window_size;
@@ -109,13 +97,12 @@ void ShellPlatformDelegate::Initialize(const gfx::Size &default_window_size) {
     screen_ = std::make_unique<display::ScopedNativeScreen>();
     std::string languages = yoko::AcceptLanguages();
     base::i18n::SetICUDefaultLocale(languages.substr(0, languages.find(',')));
-    static base::NoDestructor<OrientationDelegate> orientation;
-    content::ScreenOrientationProvider::SetDelegate(orientation.get());
+    platform_ = std::make_unique<PlatformData>();
+    ScreenOrientationProvider::SetDelegate(platform_.get());
     yoko::AdBlock::Get()->Load();
     ShellContentBrowserClient::Get()
         ->set_create_throttles_for_navigation_callback(
-            base::BindRepeating(&yoko::AddAdBlockThrottle));
-    platform_ = std::make_unique<PlatformData>();
+            base::BindRepeating(&yoko::AdBlock::CheckSubframe));
     [YKBrowserController sharedController];
     yoko::LogMemory("start");
 }
@@ -123,8 +110,8 @@ void ShellPlatformDelegate::Initialize(const gfx::Size &default_window_size) {
 void ShellPlatformDelegate::CreatePlatformWindow(
     content::Shell *shell, const gfx::Size &initial_size) {
     (void)initial_size;
-    shell_data_map_[shell];
-    [[YKBrowserController sharedController] addShell:shell];
+    shell_data_map_.try_emplace(shell);
+    [[YKBrowserController sharedController] shellDidOpen:shell];
 }
 
 gfx::NativeWindow ShellPlatformDelegate::GetNativeWindow(
@@ -135,13 +122,11 @@ gfx::NativeWindow ShellPlatformDelegate::GetNativeWindow(
 
 void ShellPlatformDelegate::CleanUp(content::Shell *shell) {
     shell_data_map_.erase(shell);
-    if (platform_)
-        platform_->fullscreen.erase(shell);
-    [[YKBrowserController sharedController] removeShell:shell];
+    [[YKBrowserController sharedController] shellDidClose:shell];
 }
 
 void ShellPlatformDelegate::SetContents(content::Shell *shell) {
-    [[YKBrowserController sharedController] attachContentsOfShell:shell];
+    [[YKBrowserController sharedController] shellDidChangeContents:shell];
 }
 
 void ShellPlatformDelegate::ResizeWebContent(content::Shell *shell,
@@ -208,12 +193,10 @@ void ShellPlatformDelegate::ToggleFullscreenModeForTab(
     content::Shell *shell, content::WebContents *contents,
     bool enter_fullscreen) {
     (void)contents;
-    if (platform_) {
-        if (enter_fullscreen)
-            platform_->fullscreen.insert(shell);
-        else
-            platform_->fullscreen.erase(shell);
-    }
+    auto tab = shell_data_map_.find(shell);
+    if (tab == shell_data_map_.end())
+        return;
+    tab->second.fullscreen = enter_fullscreen;
     [[YKBrowserController sharedController] setFullscreen:enter_fullscreen
                                                  forShell:shell];
 }
@@ -221,15 +204,18 @@ void ShellPlatformDelegate::ToggleFullscreenModeForTab(
 bool ShellPlatformDelegate::IsFullscreenForTabOrPending(
     content::Shell *shell, const content::WebContents *contents) const {
     (void)contents;
-    return platform_ && platform_->fullscreen.count(shell) != 0;
+    auto tab = shell_data_map_.find(shell);
+    return tab != shell_data_map_.end() && tab->second.fullscreen;
 }
 
 void ShellPlatformDelegate::FindReply(content::Shell *shell,
+                                      int request_id,
                                       int number_of_matches,
                                       int active_match_ordinal) {
-    [[YKBrowserController sharedController] findReplyForShell:shell
-                                                       matches:number_of_matches
-                                                        active:active_match_ordinal];
+    [[YKBrowserController sharedController] showMatch:active_match_ordinal
+                                                   of:number_of_matches
+                                              request:request_id
+                                             forShell:shell];
 }
 
 }  // namespace content

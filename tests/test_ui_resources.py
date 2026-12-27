@@ -111,7 +111,7 @@ class Resources(unittest.TestCase):
         self.assertIn("replaceObjectAtIndex:", update)
         self.assertIn("cell.detailTextLabel.text = detail", update)
         self.assertNotIn("reloadData", update)
-        browser = (shell / "yk_browser.mm").read_text()
+        browser = (shell / "yk_browser_controller.mm").read_text()
         refresh = browser.split("- (BOOL)refreshTab:(YKTab *)tab {", 1)[1].split("\n}", 1)[0]
         for field in ("loading", "secure", "fullscreen", "canGoBack", "canGoForward"):
             self.assertIn("tab." + field + " ==", refresh)
@@ -175,7 +175,7 @@ class Resources(unittest.TestCase):
         self.assertIn(b"1.000000 0.666667 0.098039", data)
         launch = (ROOT / "meow.toml").read_text().split("[launch.app]", 1)[1].split("images =", 1)[0]
         self.assertIn('background = "#ffaa19"', launch)
-        source = (ROOT / "engine/yoko_ios/shell/yk_browser.mm").read_text()
+        source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
         splash = source.split("@implementation YKLaunchView", 1)[1].split("@end", 1)[0]
         self.assertIn('@"Yoko"', splash)
         self.assertIn('@"launch-name"', splash)
@@ -184,8 +184,17 @@ class Resources(unittest.TestCase):
             self.assertEqual((self.bundle / name).read_bytes(), (ROOT / "art/branding" / name).read_bytes())
         self.assertNotIn('@"home-logo"', splash)
 
+    def test_status_bar_follows_browser_theme(self):
+        info = plistlib.loads((ROOT / "app/Info.plist").read_bytes())
+        self.assertTrue(info["UIViewControllerBasedStatusBarAppearance"])
+        source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
+        style = source.split("- (UIStatusBarStyle)preferredStatusBarStyle {", 1)[1].split("\n}", 1)[0]
+        self.assertRegex(style, r"if \(_theme\.isDark\)\s+return UIStatusBarStyleLightContent;")
+        self.assertRegex(style, r"if \(@available\(iOS 13, \*\)\)\s+return UIStatusBarStyleDarkContent;")
+        self.assertTrue(style.rstrip().endswith("return UIStatusBarStyleDefault;"))
+
     def test_address_keyboard(self):
-        source = (ROOT / "engine/yoko_ios/shell/yk_browser.mm").read_text()
+        source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
         self.assertIn("_addressField.keyboardType = UIKeyboardTypeDefault;", source)
         self.assertIn("_addressField.rightView = _cancelButton;", source)
         self.assertIn("_addressField.rightViewMode = UITextFieldViewModeWhileEditing;", source)

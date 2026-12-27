@@ -7,7 +7,7 @@ leaves the profile in place.
 ## a request
 
 the address field resolves text to a navigation or a search. a site can
-have its own desktop preference. the identity code in `yk_identity.cc`
+have its own desktop preference. the identity code in `yk_user_agent.cc`
 keeps the user agent and client hints together. page language preferences
 come from the system list. the interface language setting only changes
 the app's strings.

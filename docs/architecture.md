@@ -21,7 +21,7 @@ shared address space matters most on [armv7](memory.md).
 
 ## content layer
 
-the engine uses Chromium's content shell in one process. `yk_main.cc` prepares the data
+the engine uses Chromium's content shell in one process. `yk_startup.cc` prepares the data
 directory, logs, the JIT probe and the switches before Chromium starts. `yk_application.mm`
 starts the content main runner from a `UIApplicationDelegate`. the platform delegate creates
 the browser window, attaches each `content::Shell` contents view, reports fullscreen, and forwards

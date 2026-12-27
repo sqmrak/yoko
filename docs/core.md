@@ -24,6 +24,8 @@ objects used by the interface.
 
 ## other entry points
 
+- `yk_address.h` chooses between a search, an explicit URL and an HTTP
+  address. the suggestion and the address field use the same decision
 - `yk_url` extracts hosts for the portable rules. the browser uses GURL
   for navigation
 - `yk_blocklist` supplies built-in hosts. `yk_filter` matches requests.

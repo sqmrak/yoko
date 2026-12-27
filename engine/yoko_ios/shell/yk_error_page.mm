@@ -24,12 +24,8 @@ bool DarkPage() {
     return style != YKThemeLight;
 }
 
-std::string Body(const std::string &text) {
-    return "<p>" + base::EscapeForHTML(text) + "</p>";
-}
-
 std::string Paragraph(const std::string &text) {
-    return Body(text);
+    return "<p>" + base::EscapeForHTML(text) + "</p>";
 }
 
 std::string RenderPage(const GURL &url, const std::string &heading,
@@ -200,14 +196,21 @@ void AllowCertificateError(
               : content::CERTIFICATE_REQUEST_RESULT_TYPE_DENY);
 }
 
-void AllowCertificateErrorsFor(const GURL &url, bool forever) {
+bool AllowCertificateErrorsFor(const GURL &url, bool forever) {
+    if (!url.is_valid() || !url.SchemeIs("https") || url.host().empty())
+        return false;
     NSString *host = base::SysUTF8ToNSString(url.host());
     if (![host length])
-        return;
-    if (forever)
-        [[YKStore shared] trustCertificateForHost:host];
-    else
-        [[YKStore shared] allowCertificateOnceForHost:host];
+        return false;
+    YKStore *store = [YKStore shared];
+    if (!forever) {
+        [store allowCertificateOnceForHost:host];
+        return true;
+    }
+    if ([store trustCertificateForHost:host])
+        return true;
+    LOG(ERROR) << "yoko: could not save certificate choice";
+    return false;
 }
 
 }  // namespace yoko

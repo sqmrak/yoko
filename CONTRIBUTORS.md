@@ -9,8 +9,8 @@ host compiler and SQLite. the two paths meet in the same executable.
 - `engine/yoko_ios/core` holds the store, URL and filter parsers, sign-in
   callback checks, release comparison and startup rules
 - `engine/yoko_ios/shell` connects UIKit to content. start at
-  `yk_application.mm` for launch, `yk_platform_delegate.mm` for a page and
-  `yk_browser.mm` for a tab
+  `yk_application.mm` for launch, `yk_shell_window.mm` for a page and
+  `yk_browser_controller.mm` for a tab
 - `engine/yoko_ios/compat` supplies missing runtime entry points.
   `engine/yoko_ios/BUILD.gn` decides which objects reach the executable
 - `args` holds the GN inputs for each slice. `patches/ios` holds changes to
@@ -46,7 +46,7 @@ covers the two deployment targets and the universal executable.
 
 start at the row in `yk_settings.mm`. decide whether the value belongs to
 a site, the profile or the next process. a per-site exception goes through
-`YKStore`. a startup switch belongs in `yk_main.cc`. a live change needs to
+`YKStore`. a startup switch belongs in `yk_startup.cc`. a live change needs to
 reach the open page. check the old value, a change, a reload and a fresh
 launch. an unchecked write can make a switch lie after relaunch.
 

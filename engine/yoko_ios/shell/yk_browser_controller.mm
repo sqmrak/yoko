@@ -3,6 +3,7 @@
 #import "yoko_ios/shell/yk_sign_in.h"
 #import "yoko_ios/shell/yk_update.h"
 
+#include "yoko_ios/core/yk_address.h"
 #include "yoko_ios/shell/yk_ad_block.h"
 #include "yoko_ios/shell/yk_browser_parts.h"
 #include "yoko_ios/shell/yk_error_page.h"
@@ -76,34 +77,27 @@ NSString *Trim(NSString *text) {
         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
-BOOL LooksLikeAddress(NSString *text) {
-    text = Trim(text);
-    if (![text length] || [text rangeOfString:@" "].location != NSNotFound)
-        return NO;
-    GURL url(SysNSStringToUTF8(text));
-    if (url.is_valid() && url.has_scheme() &&
-        [text rangeOfString:@":"].location != NSNotFound &&
-        (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile() ||
-         url.SchemeIs("about") || url.SchemeIs("data")))
-        return YES;
-    return [text rangeOfString:@"."].location != NSNotFound ||
-           [text hasPrefix:@"localhost"];
+GURL AddressForText(NSString *text) {
+    const std::string input = SysNSStringToUTF8(text);
+    GURL parsed(input);
+    auto scheme = parsed.is_valid() ? parsed.scheme() : std::string_view();
+    switch (yoko::ClassifyAddress(input, scheme)) {
+        case yoko::AddressAction::Open:
+            return parsed;
+        case yoko::AddressAction::AddHTTP:
+            return GURL("http://" + input);
+        case yoko::AddressAction::Search:
+            return GURL();
+    }
 }
 
 GURL URLForText(NSString *text) {
     text = Trim(text);
-    if (!LooksLikeAddress(text))
-        return GURL(SysNSStringToUTF8([[YKStore shared] searchURLForQuery:text]));
-    GURL url(SysNSStringToUTF8(text));
-    if (url.is_valid() && url.has_scheme() &&
-        [text rangeOfString:@"://"].location != NSNotFound)
-        return url;
-    if (url.is_valid() && (url.SchemeIs("about") || url.SchemeIs("data")))
-        return url;
-    GURL http(SysNSStringToUTF8([@"http://" stringByAppendingString:text]));
-    if (http.is_valid())
-        return http;
-    return GURL(SysNSStringToUTF8([[YKStore shared] searchURLForQuery:text]));
+    GURL address = AddressForText(text);
+    if (address.is_valid())
+        return address;
+    NSString *query = [[YKStore shared] searchURLForQuery:text];
+    return GURL(SysNSStringToUTF8(query));
 }
 
 NSString *DisplayURL(NSString *url) {
@@ -166,6 +160,7 @@ UIFont *BodyFont(CGFloat size) { return [UIFont systemFontOfSize:size]; }
 @property(nonatomic, assign) NSUInteger previewRequest;
 - (void)startObserving;
 - (void)stopObserving;
+- (void)detachShell;
 @end
 
 static NSCache *SiteIcons(void) {
@@ -199,6 +194,12 @@ static NSMutableOrderedSet *CheckedTouchIcons(void) {
     static NSMutableOrderedSet *checked = [[NSMutableOrderedSet alloc] init];
     return checked;
 }
+
+@interface YKBrowserController ()
+- (void)goBack;
+- (void)goHome;
+- (void)enterAddressEditing;
+@end
 
 @interface YKBrowserController (TabEvents)
 - (void)signInNavigation:(const GURL &)url tab:(YKTab *)tab;
@@ -357,31 +358,25 @@ public:
         if (!source_frame || !source_frame->IsErrorDocument() ||
             !source_frame->IsInPrimaryMainFrame())
             return;
-        std::string text = base::UTF16ToUTF8(message);
-        const size_t prefix = strlen(yoko::kErrorPagePrefix);
-        if (text.rfind(yoko::kErrorPagePrefix, 0) != 0)
+        const std::string text = base::UTF16ToUTF8(message);
+        std::string_view action(text);
+        if (!action.starts_with(yoko::kErrorPagePrefix))
             return;
-        std::string what = text.substr(prefix);
-        GURL url = source_frame->GetLastCommittedURL();
-        if ((what == "cert-proceed" || what == "cert-always") &&
-            url.SchemeIs(url::kHttpsScheme)) {
-            NSString *host = HostOfGURL(url);
-            if (host) {
-                if (what == "cert-always")
-                    [[YKStore shared] trustCertificateForHost:host];
-                else
-                    [[YKStore shared] allowCertificateOnceForHost:host];
-            }
-            web_contents()->GetController().Reload(content::ReloadType::NORMAL,
-                                                    false);
-        } else if (what == "back") {
-            if ([browser_ selectedTab] == tab_) {
-                if (tab_.canGoBack)
-                    [browser_ goBack];
-                else
-                    [browser_ goHome];
-            }
+        action.remove_prefix(sizeof(yoko::kErrorPagePrefix) - 1);
+        if (action == "back") {
+            if (tab_ != browser_.selectedTab)
+                return;
+            if (tab_.canGoBack)
+                [browser_ goBack];
+            else
+                [browser_ goHome];
+            return;
         }
+        const bool remember = action == "cert-always";
+        if (!remember && action != "cert-proceed")
+            return;
+        if (yoko::AllowCertificateErrorsFor(source_frame->GetLastCommittedURL(), remember))
+            web_contents()->GetController().Reload(content::ReloadType::NORMAL, false);
     }
 
 private:
@@ -430,6 +425,14 @@ private:
         return;
     _observer = new YKTabObserver(_shell->web_contents(), self,
                                    [YKBrowserController sharedController]);
+}
+
+- (void)detachShell {
+    [self stopObserving];
+    self.shell = nullptr;
+    self.loading = NO;
+    self.canGoBack = NO;
+    self.canGoForward = NO;
 }
 
 - (void)stopObserving {
@@ -1323,7 +1326,12 @@ static double LaunchSpring(double seconds) {
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
-    return _theme.isDark ? UIStatusBarStyleLightContent : UIStatusBarStyleDefault;
+    if (_theme.isDark)
+        return UIStatusBarStyleLightContent;
+    // on iOS 13 the default follows system dark mode even when Yoko uses a light toolbar
+    if (@available(iOS 13, *))
+        return UIStatusBarStyleDarkContent;
+    return UIStatusBarStyleDefault;
 }
 
 - (BOOL)prefersStatusBarHidden {
@@ -1841,7 +1849,7 @@ static double LaunchSpring(double seconds) {
     return nil;
 }
 
-- (void)addShell:(content::Shell *)shell {
+- (void)shellDidOpen:(content::Shell *)shell {
     if (!shell)
         return;
     if (!_blank) {
@@ -1888,37 +1896,30 @@ static double LaunchSpring(double seconds) {
     }
     [tab startObserving];
     [self refreshTab:tab];
-    if (popup) {
+    if (popup)
         [self selectTab:tab];
-    } else if (tab != _selected) {
-        if (contents)
-            contents->WasHidden();
-    } else {
+    else if (tab == _selected)
         [self showSelected];
-    }
+    else if (contents)
+        contents->WasHidden();
     [self tabsChanged];
 }
 
-- (void)removeShell:(content::Shell *)shell {
+- (void)shellDidClose:(content::Shell *)shell {
     if (!shell)
         return;
     if (shell == _blank) {
         _blank = nullptr;
         return;
     }
+    const bool closing = _closing.erase(shell) != 0;
     YKTab *tab = [self tabForShell:shell];
-    if (!tab) {
-        _closing.erase(shell);
+    if (!tab)
         return;
-    }
     UIView *page = ViewForShell(shell);
     if (page && page.superview == _content)
         [page removeFromSuperview];
-    [tab stopObserving];
-    tab.shell = nullptr;
-    tab.loading = NO;
-    tab.canGoBack = NO;
-    tab.canGoForward = NO;
+    [tab detachShell];
     if (_lockedShell == shell)
         [self lockOrientations:0 forShell:shell];
     if (tab.fullscreen) {
@@ -1926,7 +1927,7 @@ static double LaunchSpring(double seconds) {
         if (tab == _selected)
             [self applyFullscreen];
     }
-    if (_closing.erase(shell))
+    if (closing)
         return;
     /* the page closed itself (window.close()) */
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1935,7 +1936,7 @@ static double LaunchSpring(double seconds) {
     });
 }
 
-- (void)attachContentsOfShell:(content::Shell *)shell {
+- (void)shellDidChangeContents:(content::Shell *)shell {
     if (_selected && _selected.shell == shell)
         [self showSelected];
 }
@@ -2217,9 +2218,7 @@ static double LaunchSpring(double seconds) {
     content::Shell *shell = tab.shell;
     UIView *page = ViewForShell(shell);
     [page removeFromSuperview];
-    [tab stopObserving];
-    tab.shell = nullptr;
-    tab.loading = NO;
+    [tab detachShell];
     if (shell->web_contents())
         shell->web_contents()->WasHidden();
     _closing.insert(shell);
@@ -2675,13 +2674,12 @@ static double LaunchSpring(double seconds) {
 - (void)applyAdBlockSettings {
     YKStore *store = [YKStore shared];
     yoko::AdBlock *blocker = yoko::AdBlock::Get();
-    blocker->SetEnabled(store.adBlock);
     std::set<std::string> allowed;
     for (NSString *host in [store hostsWithValue:NO keyAds:YES]) {
         if ([host length])
             allowed.insert(SysNSStringToUTF8(host));
     }
-    blocker->SetAllowedSites(std::move(allowed));
+    blocker->ApplySettings(store.adBlock, std::move(allowed));
 }
 
 - (void)applyToolbarSettings {
@@ -2760,10 +2758,8 @@ static double LaunchSpring(double seconds) {
     [self layoutInterface];
 }
 
-- (void)findReplyForShell:(content::Shell *)shell
-                   matches:(int)matches
-                    active:(int)active {
-    if (!_finding || !_selected || _selected.shell != shell)
+- (void)showMatch:(int)active of:(int)matches request:(int)request forShell:(content::Shell *)shell {
+    if (!_finding || request != _findRequest || !_selected || _selected.shell != shell)
         return;
     _findLabel.text = [NSString stringWithFormat:@"%d/%d", active, matches];
 }
@@ -2882,7 +2878,8 @@ static double LaunchSpring(double seconds) {
     NSInteger index = indexPath.row - (_suggestionText.length ? 1 : 0);
     cell.refine.tag = index;
     if (index < 0) {
-        NSString *format = LooksLikeAddress(_suggestionText) ? YKText(@"Open %@") : YKText(@"Search for %@");
+        BOOL address = AddressForText(Trim(_suggestionText)).is_valid();
+        NSString *format = address ? YKText(@"Open %@") : YKText(@"Search for %@");
         [cell configure:[NSString stringWithFormat:format, _suggestionText] detail:nil primary:YES theme:_theme];
     } else {
         YKPage *page = [_suggestionPages objectAtIndex:index];
@@ -3004,6 +3001,9 @@ static double LaunchSpring(double seconds) {
     if (!_finding || !_selected || !_selected.shell)
         return;
     content::WebContents *contents = _selected.shell->web_contents();
+    if (!contents)
+        return;
+    const int request = ++_findRequest;
     NSString *text = _findField.text;
     if (![text length]) {
         contents->StopFinding(content::STOP_FIND_ACTION_CLEAR_SELECTION);
@@ -3014,7 +3014,7 @@ static double LaunchSpring(double seconds) {
     options->forward = forward;
     options->new_session = newSession;
     options->find_match = true;
-    contents->Find(++_findRequest, SysNSStringToUTF16(text), std::move(options),
+    contents->Find(request, SysNSStringToUTF16(text), std::move(options),
                    false);
 }
 
@@ -3022,6 +3022,7 @@ static double LaunchSpring(double seconds) {
     if (!_findBar)
         return;
     _finding = NO;
+    ++_findRequest;
     if (_selected && _selected.shell)
         _selected.shell->web_contents()->StopFinding(
             content::STOP_FIND_ACTION_CLEAR_SELECTION);
@@ -3223,8 +3224,8 @@ static double LaunchSpring(double seconds) {
 
 - (BOOL)isAudible {
     for (YKTab *tab in _tabs) {
-        if (tab.shell && tab.shell->web_contents() &&
-            tab.shell->web_contents()->IsCurrentlyAudible())
+        content::WebContents *contents = tab.shell ? tab.shell->web_contents() : nullptr;
+        if (contents && contents->IsCurrentlyAudible())
             return YES;
     }
     return NO;

@@ -303,7 +303,7 @@ inputs = ["tools/checks/args.py", "args/ios-armv7.gn", "args/ios-arm64.gn"]
 
 [test.ui-resources]
 run = ["python3", "-B", "tests/test_ui_resources.py"]
-inputs = ["tests/test_ui_resources.py", "meow.toml", "engine/yoko_ios/shell/yk_browser.mm", "tools/engine/stage.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements*.plist", "app/l10n/**/*", "art/search/*.png", "art/branding/*.png"]
+inputs = ["tests/test_ui_resources.py", "meow.toml", "engine/yoko_ios/shell/yk_browser_controller.mm", "tools/engine/stage.py", "app/Info.plist", "app/LaunchScreen.storyboardc/*", "app/fonts/*.ttf", "app/NOTICE-Emoji.txt", "app/JetBrainsMono-Regular.ttf", "app/LICENSE-JetBrainsMono.txt", "app/entitlements*.plist", "app/l10n/**/*", "art/search/*.png", "art/branding/*.png"]
 
 [test.incremental]
 run = ["python3", "-B", "tests/test_incremental.py"]
@@ -338,6 +338,16 @@ outputs = ["build/host/test-jit-start"]
 needs = ["compile-jit-start"]
 run = ["build/host/test-jit-start"]
 inputs = ["build/host/test-jit-start"]
+
+[step.compile-address]
+run = [["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-Iengine/yoko_ios/core", "tests/test_address.cc", "-o", "build/host/test-address"]]
+inputs = ["engine/yoko_ios/core/yk_address.h", "tests/test_address.cc"]
+outputs = ["build/host/test-address"]
+
+[test.address]
+needs = ["compile-address"]
+run = ["build/host/test-address"]
+inputs = ["build/host/test-address"]
 
 [step.compile-performance]
 run = [["c++", "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-Iengine/yoko_ios/core", "tests/test_performance.cc", "-o", "build/host/test-performance"]]

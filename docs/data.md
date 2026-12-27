@@ -1,6 +1,6 @@
 # data on disk
 
-`yk_main.cc` chooses the directory before starting content and exports it
+`yk_startup.cc` chooses the directory before starting content and exports it
 as `YOKO_DATA`. use the executable path and the process home to find it.
 
 | executable path begins with | data directory |

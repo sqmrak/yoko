@@ -25,7 +25,7 @@ void AllowCertificateError(
     const GURL& url,
     bool strict_enforcement,
     base::OnceCallback<void(content::CertificateRequestResultType)> callback);
-void AllowCertificateErrorsFor(const GURL& url, bool forever);
+bool AllowCertificateErrorsFor(const GURL& url, bool forever);
 
 }  // namespace yoko
 

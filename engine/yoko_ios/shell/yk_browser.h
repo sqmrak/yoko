@@ -54,14 +54,12 @@ void YKPlayLaunch(void);
 @property(nonatomic, readonly, retain) YKTheme *theme;
 
 #ifdef __cplusplus
-- (void)addShell:(content::Shell *)shell;
-- (void)removeShell:(content::Shell *)shell;
-- (void)attachContentsOfShell:(content::Shell *)shell;
+- (void)shellDidOpen:(content::Shell *)shell;
+- (void)shellDidClose:(content::Shell *)shell;
+- (void)shellDidChangeContents:(content::Shell *)shell;
 - (void)updateShell:(content::Shell *)shell;
 - (void)setFullscreen:(BOOL)fullscreen forShell:(content::Shell *)shell;
-- (void)findReplyForShell:(content::Shell *)shell
-                   matches:(int)matches
-                    active:(int)active;
+- (void)showMatch:(int)active of:(int)matches request:(int)request forShell:(content::Shell *)shell;
 - (void)openURL:(const GURL &)url;
 - (void)openInNewTab:(const GURL &)url;
 - (void)openInNewTabAndSelect:(NSString *)text;
@@ -82,21 +80,11 @@ void YKPlayLaunch(void);
 - (void)moveTab:(YKTab *)tab toTab:(YKTab *)destination;
 - (void)closeTab:(YKTab *)tab;
 - (void)closeTabsWithoutHistory:(BOOL)withoutHistory;
-- (void)goBack;
-- (void)goForward;
-- (void)reloadOrStop;
-- (void)goHome;
 - (void)navigateToText:(NSString *)text;
-- (void)toggleBookmark;
 - (BOOL)isBookmarked;
-- (void)toggleDesktopSite;
 - (BOOL)isDesktopSite;
-- (void)toggleAdBlockForSite;
 - (BOOL)isAdBlockOn;
 - (void)applyAdBlockSettings;
-- (void)enterAddressEditing;
-- (void)showFindBar;
-- (void)shareFromView:(UIView *)anchor;
 - (void)showTabSwitcher;
 - (void)hideTabSwitcher;
 - (void)showHistory;
