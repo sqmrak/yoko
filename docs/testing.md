@@ -7,6 +7,7 @@ fixtures and the host toolchain. the page checks below run separately.
 
 | area | what to follow |
 | --- | --- |
+| address field | search terms, explicit schemes and hosts without a scheme |
 | URL and store | host boundaries, persistence, row limits, tab order and groups |
 | blocklist and filter | suffixes, request types, exceptions and hiding selectors |
 | callback and release | sign-in fields, invalid tags and numeric comparison |
@@ -74,10 +75,20 @@ one open and repeat with a fresh copy. the second check covers Recent tabs.
 ## rendering
 
 serve `/rendering.html` with the armv7 response server. check the offsets
-after style changes, path endpoints, string keys, WebGL framebuffer switches
+after style changes, slot order, mixed zoom ranges, transformed boxes,
+canvas readback, path endpoints, string keys, WebGL framebuffer switches
 and 120 advancing frame timestamps. the canvas should finish green.
 rotate the page and leave and resume the app while an animation is running.
 look for stale rectangles outside the moving content.
+
+focus a field near the bottom of the page, switch tabs and return. hide
+and show the keyboard again. check that the field stays visible, then
+close the tab while the keyboard is moving. repeat with hardware graphics
+on and off. inspect live RenderWidgetUIView instances after closing tabs.
+
+on `/armv7-input.html`, lift both fingers together after a pinch. start
+a drag at another point. check that the page follows the new touch and
+the active count returns to zero. repeat after rotating the view.
 
 play H.264, seek, pause, switch tabs and return. compare colors, audio sync
 and dropped frames before and after fullscreen. repeat with hardware graphics

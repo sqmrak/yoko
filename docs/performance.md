@@ -15,8 +15,8 @@ time.
 ## where a frame waits
 
 the input path has a touch acknowledgement timeout. Blink raises the
-priority of pending rendering work after two frame intervals or 100 ms,
-whichever comes first. on armv7 each thread group runs at most one
+priority of pending rendering work after one frame interval during a
+compositor gesture and two otherwise, capped at 100 ms. on armv7 each thread group runs at most one
 best-effort task at a time. a long task already running can still delay
 the next frame.
 
@@ -31,7 +31,7 @@ a smaller destination. check the rendered result as well as the time.
    record the running JIT mode and hardware graphics setting after restart
 2. use a fresh launch for cold runs. record warm runs separately. keep the
    same tabs open and use the same overlay setting on both sides
-3. record each complete Speedometer run and its subtests. compare medians
+3. record each complete WebSprint or Speedometer run and its subtests. compare medians
    and spread. keep failed runs and memory warnings in the notes
 4. repeat scrolling, typing and the [rendering checks](testing.md#rendering).
    watch frame gaps, memory growth and incorrect pixels

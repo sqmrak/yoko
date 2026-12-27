@@ -28,15 +28,12 @@ assumes they select the following.
 - `target_os = "ios"`, `target_environment = "device"`,
   `target_platform = "iphoneos"`, `use_blink = true`,
   `ios_use_browser_engine_kit = false`, and `use_system_xcode = true`.
-- armv7: `target_cpu = "arm"`, `ios_deployment_target = "9.0"`,
-  `ios_link_deployment_target = "5.0"`, and `ios_emulated_tls = true`.
-- `ios_sdk_path` names the modern header SDK, `ios_link_sdk_path` the older
-  stub SDK, `ios_bin_path` the cctools directory, and `ios_crt_dir` the
-  directory holding `crt1.3.1.o`.
-- The armv7 media build uses FFmpeg after patch 0020. `media_use_ffmpeg` is
-  true and the armv7 configuration selects the same component set as the
-  arm64 iOS build with the Cortex-A8 architecture values. Pages are offered
-  H.264 video only through `media_decode_h264_video_only`.
+- both slices compile with `ios_deployment_target = "9.0"`. the device
+  toolchain selects iOS 5 for armv7 and iOS 7 for arm64 at link time.
+  armv7 uses emulated TLS and `yoko_startup_object` names `crt1.3.1.o`.
+- `ios_sdk_path` supplies headers, `ios_link_sdk_path` supplies stubs and
+  `ios_bin_path` points to cctools.
+- both slices use FFmpeg and offer H.264 video to pages.
 
 ## patches
 
@@ -58,10 +55,10 @@ files: `build/BUILD.gn`, `build/config/apple/arch.gni`,
 `third_party/blink/renderer/build/scripts/scripts.gni`.
 
 behaviour: adds armv7 as an iOS architecture and an `ios_clang_arm` toolchain.
-Separates `ios_deployment_target` from `ios_link_deployment_target`; the linker
-target uses the latter. Adds `ios_emulated_tls`, `ios_sdk_build`,
-`ios_link_sdk_path`, and `ios_crt_dir`. The armv7 toolchain uses ld64 instead of
-lld, Thumb-2, the Objective-C runtime of the link floor, disabled Objective-C
+The iOS device configuration derives `ios_runtime_version` from the target
+architecture when Blink runs without BrowserEngineKit. Only the Yoko executable
+adds the startup object directory to the library search path. The armv7
+toolchain uses ld64, Thumb-2, the Objective-C runtime of the link floor, disabled Objective-C
 dispatch objects for iOS 5, and aligned allocation for the build's libc++.
 Every framework is weak-linked when the link floor is older than the compile
 target. The linker driver drops empty archives and rewrites framework
@@ -106,12 +103,12 @@ files: `v8/src/base/platform/platform-darwin.cc`,
 
 behaviour: uses the 32-bit Mach-O header on every 32-bit Darwin target, the
 system instruction-cache flush, Apple's register convention, and the ARM signal
-context. Accepts Apple's 32-bit ARM ABI without EABI, maps no MAP_JIT pages on
-32-bit iOS, and uses `sys_icache_invalidate`. The ARM stack scanner is emitted
-with Mach-O symbol names and Thumb labels. `--jit-region-mb` reserves one
-MAP_JIT region shared by all isolates; pages are discarded rather than
-remapped, and WebAssembly is hidden while the region is in use. On 32-bit iOS
-the platform page allocator replaces the absent code range.
+context. the ARM stack scanner uses Mach-O symbol names and Thumb labels.
+on 32-bit iOS the platform page allocator handles ordinary allocations.
+`--jit-region-mb` reserves one MAP_JIT region for all isolates. V8 checks
+the size before converting it to bytes and falls back to the interpreter
+if the reservation fails. unused pages are discarded within the mapping.
+WebAssembly stays hidden while the region is in use.
 
 ### 0004-allocator-and-address-space-ios
 
@@ -158,13 +155,15 @@ files: `content/shell/BUILD.gn`, `content/shell/browser/shell.h`,
 behaviour: removes `app/ios/shell_application_ios.mm` and the two upstream iOS
 delegate sources from their content_shell targets, and defines `YOKO_IOS_UI` in
 content_shell_lib. The browser client includes `yk_identity.h`, `yk_strings.h`,
-`yk_site_settings.h`, `yk_error_page.h`, and `yk_ad_block.h` under
+`yk_site_settings.h` and `yk_error_page.h` under
 `BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)`. It returns yoko's user agent,
 user-agent metadata, Accept-Language, and ClientHints delegate, applies yoko's
-web preferences, gates window creation, forwards certificate errors, and adds
-the ad-block navigation throttle. The renderer creates the ad-block agent for
+web preferences, gates window creation and forwards certificate errors.
+The platform delegate registers the subframe filter once through the browser
+client callback. The renderer creates the ad-block agent for
 each frame and writes yoko's error pages for load and HTTP failures. Shell
-forwards `FindReply` through ShellPlatformDelegate to yoko's browser on iOS.
+forwards the find request ID and match counts to the active tab. The browser
+ignores results from a previous query.
 The upstream Bluetooth delegates remain under their original condition.
 
 ### 0007-viz-software-output-core-animation
@@ -180,26 +179,24 @@ files: `components/viz/service/BUILD.gn`,
 `ui/accelerated_widget_mac/BUILD.gn`,
 `ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h`.
 
-behaviour: adds `SoftwareOutputDeviceIOS`, which copies each Skia frame into a
-CGImage and sets it on the `CALayerFrameSinkProvider` named by the surface
-handle on the main thread. The provider derives from UIView without
+behaviour: `LayerOutput` reads BGRA pixels into a Core Graphics bitmap
+after checking the row and image sizes. it reuses the color space and
+queues one main-thread presentation for the latest image. destroying
+the output cancels a pending frame. The provider derives from UIView without
 BrowserEngineKit, and the BrowserEngineKit framework and its call are removed
 where the single-process configuration is used. The software output device is
 created on iOS when BrowserEngineKit is not.
 
 ### 0008-media-h264-only-and-videotoolbox-guards
 
-purpose: make pages negotiate only H.264 on armv7 and avoid calling
+purpose: make pages negotiate only H.264 on both slices and avoid calling
 VideoToolbox entry points that do not exist before iOS 11.
 
 files: `media/base/supported_types.cc`, `media/BUILD.gn`,
-`media/gpu/mac/video_toolbox_video_decoder.cc`, `media/media_options.gni`.
+`media/gpu/mac/video_toolbox_video_decoder.cc`.
 
-behaviour: adds `media_decode_h264_video_only`, true by default for iOS armv7,
-and makes the default decoder support list reject other video codecs. Guards
-`VTIsHardwareDecodeSupported` and HEVC support with availability checks that
-return false below iOS 11. The armv7 slice is built without FFmpeg until patch
-0020 supplies its configuration.
+the media build limits video to H.264 when the runtime predates the
+compile target. VideoToolbox capability queries require iOS 11.
 
 ### 0009-fonts-coretext-and-icu-time-zone
 
@@ -240,7 +237,7 @@ type symbol exists.
 
 ### 0011-web-view-and-date-controls-ios
 
-purpose: make page text input, the keyboard accessory, display-link timing, and
+purpose: make page text input, display-link timing, and
 date/time choosers work on the old UIKit.
 
 files:
@@ -251,12 +248,9 @@ files:
 `content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm`.
 
 behaviour: creates BrowserEngineKit's text interaction only where it exists.
-Keyboard accessory buttons use titles before SF Symbols, the iPad shortcut bar
-only where the item exists, and the toolbar appears only while the field is
-editable. Keyboard height is measured in the root view, as the screen and
-window coordinate spaces and targetTimestamp are not available on every system.
-Detached scroll-view recognizers are retained where iOS 5's scroll view does not
-retain its own. Display-link frame rate and next-vsync use the pre-iOS 10
+Patch 0047 removes the upstream keyboard toolbar. The root view provides
+keyboard coordinates on systems without window coordinate spaces.
+On iOS 5 the scroll view keeps its original recognizers after removal. Display-link frame rate and next-vsync use the pre-iOS 10
 properties. Date choosers use a popover where present, a form sheet on iPad
 before iOS 8, and a framed picker before UIStackView. Touch modifier flags are
 read only from iOS 13.4.
@@ -303,11 +297,11 @@ mode and disables WAL, whose connection holds a lock on the `-shm` file.
 purpose: verify certificates against the Chrome Root Store on systems whose
 own roots are too old.
 
-files: `net/cert/ev_root_ca_metadata.h`,
-`net/cert/internal/system_trust_store.cc`, `net/features.gni`.
+files: `net/cert/ev_root_ca_metadata.h` and
+`net/cert/internal/system_trust_store.cc`.
 
-behaviour: iOS defaults to Chrome Root Store only, uses Chromium's EV root
-metadata, and returns a Chrome-only `SystemTrustStore` on iOS.
+both argument templates set `chrome_root_store_only = true`. the iOS
+verifier uses Chromium's EV metadata and bundled trust anchors.
 
 ### 0016-angle-eagl-backend
 
@@ -328,8 +322,9 @@ current on each calling thread, and exposes one RGBA8/depth24-stencil8 config.
 `EaglSurface` handles both drawable and offscreen surfaces: the drawable
 renderbuffer is allocated from a `CAEAGLLayer`, resized from its pixel size,
 presented with `presentRenderbuffer:`, and exposed to ANGLE through a
-framebuffer with the depth and stencil renderbuffers attached. Offscreen
-surfaces use `GL_RGBA8` and `GL_DEPTH24_STENCIL8` renderbuffers. The ANGLE GL
+framebuffer with a packed depth and stencil buffer. the backend checks
+the attachments after a resize. it can bind an IOSurface video plane
+as a texture when the context supports it. offscreen surfaces use `GL_RGBA8` and `GL_DEPTH24_STENCIL8` renderbuffers. The ANGLE GL
 backend defines `ANGLE_ENABLE_EAGL` and links OpenGLES on iOS. Passthrough
 shaders are disabled when the vertex stage has no texture units, as on the
 PowerVR SGX under iOS 5 and 6.
@@ -353,7 +348,8 @@ When that implementation is active, the image transport surface creates a
 returns no overlay presenter, and overlay processing uses the stub. The
 `CALayerFrameSinkProvider` becomes a `CAEAGLLayer` view in the single-process
 configuration, publishes a locked `layerForHandle:` lookup for the GPU thread,
-sets the drawable properties (without retained backing) and the screen scale.
+sets the drawable properties and applies the screen scale. patches 0056
+and 0069 select retained backing except on iOS 6.
 The accelerated widget target links OpenGLES when BrowserEngineKit is not
 used.
 
@@ -398,13 +394,14 @@ are gone. No UIScene symbol is linked into the legacy executable.
 purpose: let the armv7 slice use FFmpeg for H.264-only media without adding a
 generated configuration blob.
 
-files: `media/media_options.gni`, `third_party/ffmpeg/ffmpeg_generated.gni`,
+files: `third_party/ffmpeg/ffmpeg_generated.gni`,
+`third_party/ffmpeg/chromium/config/ios_armv7.h`,
 and the authored `third_party/ffmpeg/chromium/config/{Chrome,Chromium}/ios/arm-neon/`
 configuration files (`config.h`, `config_components.h`, the codec, parser,
 bitstream-filter, demuxer, muxer and protocol lists, `libavutil/avconfig.h`,
 and `libavutil/ffversion.h`).
 
-behaviour: `media_use_ffmpeg` is true again on armv7. The armv7 configuration
+behaviour: The armv7 configuration
 includes the existing arm64 iOS configuration and overrides the
 architecture-dependent values (ARMv7, VFPv3, NEON, Thumb, the Cortex-A8 macro
 set) and the component and list selections. The FFmpeg source selection adds
@@ -455,9 +452,8 @@ files: `device/gamepad/game_controller_data_fetcher_mac.h`,
 
 behaviour: the game controller fetcher is added only on iOS 14 and later, where
 the product category, haptics and extended controller buttons it uses exist.
-Before iOS 14 the camera discovery function returns an empty list, so the
-AVCaptureDevice type names, which are null weak imports before iOS 10, and the
-`suspended` query, which is iOS 14's, are not reached.
+camera discovery returns an empty list before iOS 14. older systems lack
+the `suspended` query and iOS versions before 10 also lack the device type names.
 
 ### 0024-linux-arm64-v8-generators
 
@@ -644,7 +640,7 @@ behaviour: the iOS slices compile for iOS 9.0 and link for 5.0 or 7.0. The
 linker reports each object whose minimum version is newer than the link target
 as a warning, and the global `-Wl,-fatal_warnings` option turns those warnings
 into errors. Fatal linker warnings are now omitted on iOS when
-`ios_link_deployment_target` differs from `ios_deployment_target`. Other Apple
+`ios_runtime_version` differs from `ios_deployment_target`. Other Apple
 platforms and iOS builds with a matching deployment target keep the flag.
 
 ### 0037-use-small-partition-pools-for-yoko
