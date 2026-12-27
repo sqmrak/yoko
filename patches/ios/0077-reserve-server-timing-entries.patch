@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/core/timing/performance_server_timing.cc b/third_party/blink/renderer/core/timing/performance_server_timing.cc
+--- a/third_party/blink/renderer/core/timing/performance_server_timing.cc
++++ b/third_party/blink/renderer/core/timing/performance_server_timing.cc
+@@ -45,6 +45,7 @@
+ PerformanceServerTiming::FromParsedServerTiming(
+     const Vector<mojom::blink::ServerTimingInfoPtr>& entries) {
+   HeapVector<Member<PerformanceServerTiming>> result;
++  result.reserve(entries.size());
+   for (const auto& entry : entries) {
+     result.push_back(MakeGarbageCollected<PerformanceServerTiming>(
+         entry->name, entry->duration, entry->description));
