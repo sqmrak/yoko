@@ -1,10 +1,19 @@
 #include "yoko_ios/shell/yk_theme.h"
+#import "yoko_ios/shell/yk_icons.h"
+#import <QuartzCore/QuartzCore.h>
 
 NSString *const YKThemeDidChangeNotification = @"YKThemeDidChangeNotification";
 
 @implementation YKTheme {
     YKThemeStyle _style;
     BOOL _dark;
+    UIImage *_key;
+    UIImage *_bar;
+    UIImage *_roundKey;
+    UIImage *_addSiteKey;
+    UIImage *_searchField;
+    UIColor *_pinstripes;
+    UIImage *_field;
     UIColor *_background;
     UIColor *_surface;
     UIColor *_surfaceHigh;
@@ -24,6 +33,118 @@ static UIColor *YKColor(unsigned value) {
                            alpha:1.0];
 }
 
+static UIColor *YKPinstripes(BOOL dark) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(7, 1), YES, 1);
+    if (!UIGraphicsGetCurrentContext()) {
+        UIGraphicsEndImageContext();
+        return nil;
+    }
+    [YKColor(dark ? 0x232323 : 0xc6ceda) setFill];
+    UIRectFill(CGRectMake(0, 0, 7, 1));
+    [YKColor(dark ? 0x262626 : 0xc9d1dc) setFill];
+    UIRectFill(CGRectMake(0, 0, 3, 1));
+    UIImage *tile = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return tile ? [UIColor colorWithPatternImage:tile] : nil;
+}
+
+static UIImage *YKDarkSearchWell(void) {
+    CGRect bounds = CGRectMake(0, 0, 33, 33);
+    UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    if (!context) {
+        UIGraphicsEndImageContext();
+        return nil;
+    }
+    [[UIColor colorWithWhite:1 alpha:0.24] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:10] fill];
+    [YKColor(0x030406) setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 33, 32) cornerRadius:10] fill];
+    UIBezierPath *inside = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(1, 1, 31, 30) cornerRadius:9];
+    [inside addClip];
+    CGFloat shades[] = {0, 0.12, 0.46, 0.49, 1};
+    NSArray *colors = @[(id)YKColor(0x030406).CGColor, (id)YKColor(0x34373c).CGColor,
+            (id)YKColor(0x1d2025).CGColor, (id)YKColor(0x0b0c0f).CGColor, (id)YKColor(0x17191d).CGColor];
+    CGGradientRef gradient = CGGradientCreateWithColors(NULL, (CFArrayRef)colors, shades);
+    if (!gradient) {
+        [[UIColor blackColor] setFill];
+        [inside fill];
+    } else {
+        CGContextDrawLinearGradient(context, gradient, CGPointZero, CGPointMake(0, 31), 0);
+        CGGradientRelease(gradient);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image stretchableImageWithLeftCapWidth:16 topCapHeight:16];
+}
+
+enum YKGlossShape { YKGlossBar, YKGlossKey, YKGlossRound, YKGlossAddSite };
+
+static UIImage *YKGloss(BOOL dark, YKGlossShape shape) {
+    BOOL bar = shape == YKGlossBar;
+    BOOL circle = shape == YKGlossRound || shape == YKGlossAddSite;
+    CGFloat edge = shape == YKGlossAddSite ? 60 : 44;
+    CGRect bounds = CGRectMake(0, 0, edge, edge);
+    if (bar)
+        bounds.size.width = 1;
+    else if (shape == YKGlossKey)
+        bounds.size = CGSizeMake(24, 40);
+    // sample the curved rim above screen resolution, including on 1x displays
+    UIGraphicsBeginImageContextWithOptions(bounds.size, NO, circle ? 4 : 0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    if (!context) {
+        UIGraphicsEndImageContext();
+        return nil;
+    }
+    UIBezierPath *path = nil;
+    if (circle) {
+        path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(bounds, 3, 3)];
+        CGContextSaveGState(context);
+        CGContextSetShadowWithColor(context, CGSizeMake(0, 1), 2, [UIColor colorWithWhite:0 alpha:0.35].CGColor);
+        [YKColor(dark ? 0x101317 : 0x8693a2) setFill];
+        [path fill];
+        CGContextRestoreGState(context);
+    } else if (!bar) {
+        path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(bounds, 0.5, 0.5) cornerRadius:7];
+    }
+    CGContextSaveGState(context);
+    if (!bar)
+        [path addClip];
+    NSArray *colors = dark ? @[YKColor(0x747e8c), YKColor(0x515966), YKColor(0x363d47), YKColor(0x454c56)]
+                           : @[YKColor(0xffffff), YKColor(0xf4f6f9), YKColor(0xd3dae3), YKColor(0xe1e6ed)];
+    CGFloat stops[] = {0, 0.49, 0.51, 1};
+    NSMutableArray *shades = [NSMutableArray arrayWithCapacity:4];
+    for (UIColor *color in colors)
+        [shades addObject:(id)color.CGColor];
+    CGGradientRef gradient = CGGradientCreateWithColors(NULL, (CFArrayRef)shades, stops);
+    if (gradient) {
+        CGContextDrawLinearGradient(context, gradient, CGPointZero, CGPointMake(0, bounds.size.height), 0);
+        CGGradientRelease(gradient);
+    } else {
+        [[colors objectAtIndex:1] setFill];
+        [path fill];
+    }
+    CGContextRestoreGState(context);
+    if (!bar) {
+        [YKColor(dark ? 0x101317 : 0x8693a2) setStroke];
+        path.lineWidth = circle ? 1 : 2;
+        [path stroke];
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (circle && image) {
+        UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0);
+        CGContextRef output = UIGraphicsGetCurrentContext();
+        if (output) {
+            CGContextSetInterpolationQuality(output, kCGInterpolationHigh);
+            [image drawInRect:bounds];
+            image = UIGraphicsGetImageFromCurrentImageContext() ?: image;
+        }
+        UIGraphicsEndImageContext();
+    }
+    return shape == YKGlossKey ? [image stretchableImageWithLeftCapWidth:11 topCapHeight:20] : image;
+}
+
 + (YKTheme *)themeWithoutHistory:(BOOL)quiet {
     YKTheme *theme = [[[YKTheme alloc] init] autorelease];
     if (!theme)
@@ -31,7 +152,28 @@ static UIColor *YKColor(unsigned value) {
     YKThemeStyle style = quiet ? YKThemeDark : [YKStore shared].theme;
     theme->_style = style;
     theme->_dark = style != YKThemeLight;
-    if (style == YKThemeLight) {
+    theme->_classic = [YKStore shared].isClassic;
+    if (theme.isClassic) {
+        BOOL dark = theme.isDark;
+        theme->_background = [YKColor(dark ? 0x24272c : 0xd6dbe2) retain];
+        theme->_surface = [YKColor(dark ? 0x353940 : 0xffffff) retain];
+        theme->_surfaceHigh = [YKColor(dark ? 0x424750 : 0xebedf1) retain];
+        theme->_text = [YKColor(dark ? 0xf4f6fb : 0x151a22) retain];
+        theme->_secondaryText = [YKColor(dark ? 0xc4cedb : 0x475975) retain];
+        theme->_accent = [YKColor(dark ? 0xaacdf9 : 0x305f98) retain];
+        theme->_accentText = [YKColor(dark ? 0x162637 : 0xffffff) retain];
+        theme->_divider = [YKColor(dark ? 0x181b20 : 0x9ca6b4) retain];
+        theme->_danger = [YKColor(dark ? 0xff9890 : 0xaf2421) retain];
+        theme->_scrim = [[UIColor colorWithWhite:0 alpha:0.52] retain];
+        UIImage *field = [UIImage imageNamed:dark ? @"classic-field-dark" : @"classic-field"];
+        theme->_field = [[field stretchableImageWithLeftCapWidth:15 topCapHeight:16] retain];
+        theme->_key = [YKGloss(dark, YKGlossKey) retain];
+        theme->_roundKey = [YKGloss(dark, YKGlossRound) retain];
+        theme->_addSiteKey = [YKGloss(dark, YKGlossAddSite) retain];
+        theme->_pinstripes = [YKPinstripes(dark) retain];
+        theme->_searchField = [(dark ? YKDarkSearchWell() : theme->_field) retain];
+        theme->_bar = [(dark ? YKGloss(YES, YKGlossBar) : [UIImage imageNamed:@"classic-bar"]) retain];
+    } else if (style == YKThemeLight) {
         theme->_background = [YKColor(0xf8fafd) retain];
         theme->_surface = [YKColor(0xffffff) retain];
         theme->_surfaceHigh = [YKColor(0xe9eef6) retain];
@@ -58,6 +200,13 @@ static UIColor *YKColor(unsigned value) {
 }
 
 - (void)dealloc {
+    [_pinstripes release];
+    [_searchField release];
+    [_addSiteKey release];
+    [_roundKey release];
+    [_bar release];
+    [_key release];
+    [_field release];
     [_background release];
     [_surface release];
     [_surfaceHigh release];
@@ -69,6 +218,57 @@ static UIColor *YKColor(unsigned value) {
     [_danger release];
     [_scrim release];
     [super dealloc];
+}
+
+- (UIImage *)icon:(NSString *)name color:(UIColor *)color {
+    return _classic ? YKClassicIcon(name, color, _dark) : YKIcon(name, color);
+}
+
+- (UIColor *)pageBackground { return _pinstripes ?: _background; }
+- (UIImage *)addSiteKey { return _addSiteKey; }
+- (UIImage *)roundKey { return _roundKey; }
+- (UIImage *)barImage { return _bar; }
+
+- (void)styleSearchField:(UITextField *)field radius:(CGFloat)radius {
+    if (!_classic) {
+        [self styleField:field radius:radius];
+        return;
+    }
+    field.background = _searchField;
+    field.backgroundColor = _searchField ? [UIColor clearColor] : _surface;
+    field.textColor = _dark ? [UIColor whiteColor] : _text;
+    field.layer.cornerRadius = 0;
+    field.keyboardAppearance = _dark ? UIKeyboardAppearanceAlert : UIKeyboardAppearanceDefault;
+    if ([field respondsToSelector:@selector(setTintColor:)])
+        field.tintColor = _dark ? [UIColor whiteColor] : _accent;
+}
+
+- (void)styleSearchButton:(UIButton *)button radius:(CGFloat)radius {
+    button.layer.cornerRadius = _classic ? 0 : radius;
+    [button setBackgroundImage:_searchField forState:UIControlStateNormal];
+    button.backgroundColor = _classic ? (_searchField ? [UIColor clearColor] : _surface) : _surfaceHigh;
+    button.titleLabel.shadowOffset = CGSizeMake(0, _dark ? -1 : 1);
+    UIColor *shadow = _dark ? [UIColor blackColor] : [UIColor whiteColor];
+    [button setTitleShadowColor:_classic ? shadow : nil forState:UIControlStateNormal];
+    [button setTitleColor:_classic && _dark ? [UIColor whiteColor] : _secondaryText forState:UIControlStateNormal];
+}
+
+- (void)styleField:(UITextField *)field radius:(CGFloat)radius {
+    field.background = _field;
+    field.backgroundColor = _classic ? (_field ? [UIColor clearColor] : [UIColor whiteColor]) : _surfaceHigh;
+    field.textColor = _classic ? YKColor(0x22272d) : _text;
+    if ([field respondsToSelector:@selector(setTintColor:)])
+        field.tintColor = _classic ? YKColor(0x305f98) : _accent;
+    field.layer.cornerRadius = _classic ? 0 : radius;
+    field.keyboardAppearance = _classic && _dark ? UIKeyboardAppearanceAlert : UIKeyboardAppearanceDefault;
+}
+
+- (void)styleKey:(UIButton *)button radius:(CGFloat)radius {
+    button.layer.cornerRadius = _classic ? 7 : radius;
+    [button setBackgroundImage:_key forState:UIControlStateNormal];
+    button.titleLabel.shadowOffset = CGSizeMake(0, _dark ? -1 : 1);
+    [button setTitleShadowColor:_classic ? (_dark ? [UIColor blackColor] : [UIColor whiteColor]) : nil
+                       forState:UIControlStateNormal];
 }
 
 - (YKThemeStyle)style { return _style; }

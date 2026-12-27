@@ -6,11 +6,11 @@
 
 extern NSString *const YKThemeDidChangeNotification;
 
-/* the light, dark and black tonal palettes of the interface */
 @interface YKTheme : NSObject
 
 + (YKTheme *)themeWithoutHistory:(BOOL)quiet;
 
+@property(nonatomic, readonly, getter=isClassic) BOOL classic;
 @property(nonatomic, readonly) YKThemeStyle style;
 @property(nonatomic, readonly, getter=isDark) BOOL dark;
 @property(nonatomic, readonly) UIColor *background;
@@ -23,6 +23,16 @@ extern NSString *const YKThemeDidChangeNotification;
 @property(nonatomic, readonly) UIColor *divider;
 @property(nonatomic, readonly) UIColor *danger;
 @property(nonatomic, readonly) UIColor *scrim;
+
+- (UIImage *)icon:(NSString *)name color:(UIColor *)color;
+- (UIImage *)barImage;
+- (UIImage *)roundKey;
+- (UIImage *)addSiteKey;
+- (UIColor *)pageBackground;
+- (void)styleSearchField:(UITextField *)field radius:(CGFloat)radius;
+- (void)styleSearchButton:(UIButton *)button radius:(CGFloat)radius;
+- (void)styleField:(UITextField *)field radius:(CGFloat)radius;
+- (void)styleKey:(UIButton *)button radius:(CGFloat)radius;
 
 - (UIFont *)titleFont;
 - (UIFont *)bodyFont;
