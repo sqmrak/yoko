@@ -1,0 +1,18 @@
+diff --git a/third_party/blink/renderer/modules/accessibility/ax_relation_cache.cc b/third_party/blink/renderer/modules/accessibility/ax_relation_cache.cc
+--- a/third_party/blink/renderer/modules/accessibility/ax_relation_cache.cc
++++ b/third_party/blink/renderer/modules/accessibility/ax_relation_cache.cc
+@@ -1346,10 +1346,11 @@
+ void AXRelationCache::UpdateCSSAnchorFor(Node* positioned_node) {
+   // Remove existing mapping.
+   AXID positioned_id = positioned_node->GetDomNodeId();
+-  if (positioned_obj_to_anchor_mapping_.Contains(positioned_id)) {
+-    AXID prev_anchor = positioned_obj_to_anchor_mapping_.at(positioned_id);
++  if (auto found = positioned_obj_to_anchor_mapping_.find(positioned_id);
++      found != positioned_obj_to_anchor_mapping_.end()) {
++    AXID prev_anchor = found->value;
+     anchor_to_positioned_obj_mapping_.erase(prev_anchor);
+-    positioned_obj_to_anchor_mapping_.erase(positioned_id);
++    positioned_obj_to_anchor_mapping_.erase(found);
+     object_cache_->MarkAXObjectDirtyWithCleanLayout(
+         ObjectFromAXID(prev_anchor));
+   }

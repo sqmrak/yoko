@@ -112,3 +112,4 @@ c72d8126006ca2e64f11ff7a40b5752ae194f337bf8157976480d89d2b763988  0111-reuse-poi
 076a3d09a4adf3818ec76d024657140f6f5f05b674fee7321f72e51f711ccbd1  0112-reuse-scheduled-task-queue-lookup.patch
 16f1a1e51980ccf61bd2cbf5ac03e763b9f2593ff4a8f571e990f83aec85d5e5  0113-reuse-pointer-id-lookup.patch
 2582ea29f848a97bc56932f67a07b42ed8e5873948a24f3489e9bf7e46255fe5  0114-reuse-css-keyframe-value-lookup.patch
+527dec624dc6731c32af0b86cc1e7f90dc3c2076131e8c724148febd88b0f339  0115-reuse-anchor-detach-lookup.patch
