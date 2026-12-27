@@ -1,0 +1,11 @@
+diff --git a/net/dns/host_resolver_manager.cc b/net/dns/host_resolver_manager.cc
+--- a/net/dns/host_resolver_manager.cc
++++ b/net/dns/host_resolver_manager.cc
+@@ -1685,6 +1685,7 @@
+   // Aborting jobs potentially modifies |jobs_| and may even delete some jobs.
+   // Create safe closures of all current jobs.
+   std::vector<base::OnceClosure> job_abort_closures;
++  job_abort_closures.reserve(jobs_.size());
+   for (auto& job : jobs_) {
+     job_abort_closures.push_back(
+         job.second->GetAbortInsecureDnsTaskClosure(error, fallback_only));
