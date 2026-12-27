@@ -79,3 +79,4 @@ b36a39de2563183443611f724034234cd014639480093eb842c44e5d2b02713d  0078-reserve-t
 4836dbf20380bb9153c4ad1f52fac91fbad3192d6fa0a8da09196d8bb144b9b1  0079-reserve-viewport-listener-snapshot.patch
 f082131f59384e3e900513a914936fa0b946778ab1fefc568600a17d824136f6  0080-reserve-cloned-css-rules-and-layers.patch
 88bc15b18a6f5703962ab15c88a3c63085ca619b1bc6bc2f4415f1d5ed2ae2b4  0081-reserve-pointer-samples.patch
+d3691bfd8c346ecc6b717bfbbe12ad032ece8f244ba597163530cbb1b3d1aaaa  0082-reserve-exchange-variant-keys.patch

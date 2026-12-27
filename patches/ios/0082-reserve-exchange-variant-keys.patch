@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/core/loader/alternate_signed_exchange_resource_info.cc b/third_party/blink/renderer/core/loader/alternate_signed_exchange_resource_info.cc
+--- a/third_party/blink/renderer/core/loader/alternate_signed_exchange_resource_info.cc
++++ b/third_party/blink/renderer/core/loader/alternate_signed_exchange_resource_info.cc
+@@ -159,6 +159,7 @@
+ 
+   const std::string variants = entries[0]->variants().Utf8();
+   std::vector<std::string> variant_keys_list;
++  variant_keys_list.reserve(entries.size());
+   for (const auto& entry : entries) {
+     variant_keys_list.emplace_back(entry->variant_key().Utf8());
+   }
