@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_handler.cc b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_handler.cc
+--- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_handler.cc
++++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection_handler.cc
+@@ -1704,6 +1704,7 @@
+ Vector<std::unique_ptr<blink::RTCRtpSenderPlatform>>
+ RTCPeerConnectionHandler::GetPlatformSenders() const {
+   Vector<std::unique_ptr<blink::RTCRtpSenderPlatform>> senders;
++  senders.reserve(rtp_senders_.size());
+   for (const auto& sender : rtp_senders_) {
+     senders.push_back(sender->ShallowCopy());
+   }
