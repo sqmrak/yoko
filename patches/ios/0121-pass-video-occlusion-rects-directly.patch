@@ -1,0 +1,19 @@
+diff --git a/third_party/blink/renderer/core/html/media/media_video_visibility_tracker.cc b/third_party/blink/renderer/core/html/media/media_video_visibility_tracker.cc
+--- a/third_party/blink/renderer/core/html/media/media_video_visibility_tracker.cc
++++ b/third_party/blink/renderer/core/html/media/media_video_visibility_tracker.cc
+@@ -68,13 +68,9 @@
+ 
+   float occluding_area = 0.0;
+ 
+-  std::vector<SkIRect> sk_rects;
+-  for (const auto rect : occluding_rects) {
+-    sk_rects.push_back(rect);
+-  }
+-
+   SkRegion region;
+-  bool compute_area = region.setRects(sk_rects.data(), occluding_rects.size());
++  bool compute_area = region.setRects(
++      SkSpan<const SkIRect>(occluding_rects.data(), occluding_rects.size()));
+ 
+   if (!compute_area) {
+     return occluding_area;

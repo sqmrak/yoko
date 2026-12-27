@@ -118,3 +118,4 @@ c72d8126006ca2e64f11ff7a40b5752ae194f337bf8157976480d89d2b763988  0111-reuse-poi
 6d526e3238bf195382dbf0cadf1010683b3b22b6981b17aeb7892bd9078a1720  0118-reuse-scroll-snap-targets.patch
 ceedf82e9b6eb7e9c579f98873a4a2899beaf1278266db7ff861a6dacef83b87  0119-reuse-transition-layer-lookup.patch
 c8dbff967d41c5c9ab8da1ea1f1a78be89bd06aab4e008ed93cc3d2febcb1c70  0120-drop-unused-cookie-site-scan.patch
+33988ec1935cb8bf6f9db48c15d2075ddb8ff9fe88d96f4781849080bfd83bf3  0121-pass-video-occlusion-rects-directly.patch
