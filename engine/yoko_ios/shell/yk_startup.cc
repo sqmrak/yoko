@@ -1,6 +1,10 @@
 #include "yoko_ios/core/yk_jit_start.h"
 #include "yoko_ios/shell/yk_memory_budget.h"
 
+#if defined(__arm64__)
+#include "partition_alloc/partition_address_space.h"
+#endif
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
@@ -346,7 +350,8 @@ int main(int argc, char **argv) {
                                               kCFCoreFoundationVersionNumber_iOS_7_0);
     const auto budget = yk_budget_for_page(memory, cores, 1, limit_sgx);
 #else
-    const auto budget = yk_budget_for_page(memory, cores, 0, 0);
+    const size_t pool_mb = partition_alloc::internal::PartitionAddressSpace::CorePoolSize() >> 20;
+    const auto budget = yk_arm64_page_budget(memory, cores, pool_mb);
 #endif
     AppendPageSwitches(switches, budget, Exists(data + "/nogpu"));
     if (!IsPad())

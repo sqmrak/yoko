@@ -32,6 +32,11 @@ int main(void) {
     assert(budget.gpu_mb == 144 && !budget.low_end && budget.gpu_cache_kb == 4096);
     budget = yk_budget_for_page(1536ULL << 20, 4, 1, 1);
     assert(budget.gpu_mb == 48 && budget.low_end && budget.gpu_cache_kb == 1024);
+    budget = yk_arm64_page_budget(3778ULL << 20, 4, 256);
+    assert(budget.low_end && budget.gpu_mb == 48 && budget.raster_threads == 1);
+    assert(budget.gpu_cache_kb == 1024);
+    budget = yk_arm64_page_budget(3778ULL << 20, 4, 512);
+    assert(!budget.low_end && budget.gpu_mb == 144 && budget.raster_threads == 2);
     assert(!yk_small_address_space(0));
     assert(yk_small_address_space(504ULL << 20));
     assert(!yk_small_address_space(768ULL << 20));

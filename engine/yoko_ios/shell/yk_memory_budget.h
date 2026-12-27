@@ -50,6 +50,18 @@ static inline yk_page_budget yk_budget_for_page(uint64_t bytes, unsigned cores,
     return budget;
 }
 
+static inline yk_page_budget yk_arm64_page_budget(uint64_t bytes, unsigned cores, unsigned pool_mb) {
+    yk_page_budget budget = yk_budget_for_page(bytes, cores, 0, 0);
+    /* the compositor shares a reduced iOS pool with the renderer and network */
+    if (pool_mb <= 256) {
+        budget.low_end = 1;
+        budget.gpu_mb = 48;
+        budget.gpu_cache_kb = 1024;
+        budget.raster_threads = 1;
+    }
+    return budget;
+}
+
 static inline const char *yk_arm64_v8_flags(uint64_t physical_bytes, unsigned cores) {
     if (physical_bytes < (768ULL << 20))
         return "";
