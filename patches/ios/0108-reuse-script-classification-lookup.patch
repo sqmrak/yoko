@@ -1,0 +1,15 @@
+diff --git a/third_party/blink/renderer/core/timing/third_party_script_detector.cc b/third_party/blink/renderer/core/timing/third_party_script_detector.cc
+--- a/third_party/blink/renderer/core/timing/third_party_script_detector.cc
++++ b/third_party/blink/renderer/core/timing/third_party_script_detector.cc
+@@ -140,8 +140,9 @@
+     return Technology::kNone;
+   }
+ 
+-  if (url_to_technology_cache_.Contains(url)) {
+-    return url_to_technology_cache_.at(url);
++  if (auto found = url_to_technology_cache_.find(url);
++      found != url_to_technology_cache_.end()) {
++    return found->value;
+   }
+ 
+   // Create result vectors to get the matches for the capturing groups.
