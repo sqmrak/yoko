@@ -6,7 +6,7 @@ JIT enabled and the system must accept executable memory.
 
 ## before the first isolate
 
-`yk_main.cc` reads `YKInterpreterBuild` and the startup files. arm64 probes
+`yk_startup.cc` reads `YKInterpreterBuild` and the startup files. arm64 probes
 a JIT mapping. armv7 tries an executable mapping and a change of protection
 before trying a fixed JIT region. the probes run in a child because the
 system can terminate a process on access. failure selects `--jitless`.

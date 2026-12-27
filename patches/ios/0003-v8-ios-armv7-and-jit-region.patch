@@ -355,7 +355,7 @@ diff --git a/v8/src/heap/code-range.cc b/v8/src/heap/code-range.cc
  #if defined(V8_OS_WIN64)
  #include "src/diagnostics/unwinding-info-win64.h"
  #endif  // V8_OS_WIN64
-@@ -137,6 +145,58 @@
+@@ -137,6 +145,68 @@
    base::MutexGuard guard(&mutex_);
    recently_freed_[code_range_size].push_back(code_range_start);
  }
@@ -367,48 +367,58 @@ diff --git a/v8/src/heap/code-range.cc b/v8/src/heap/code-range.cc
 +#define MAP_JIT 0x800
 +#endif
 +
-+// The region keeps its mapping and permissions; only pages are discarded.
-+class JitRegionAllocator final : public base::PageAllocator {
++// all isolates use one reservation for the lifetime of the process
++class JitMapping final : public base::PageAllocator {
 + public:
-+  bool SetPermissions(void* address, size_t size,
-+                      Permission access) override {
-+    if (access == kNoAccess || access == kNoAccessWillJitLater) {
-+      return DiscardSystemPages(address, size);
-+    }
-+    return true;
++  JitMapping(Address start, size_t bytes)
++      : pages(this, start, bytes, NormalPage::kPageSize,
++              base::PageInitializationMode::kRecommitOnly,
++              base::PageFreeingMode::kDiscard) {}
++
++  bool DecommitPages(void* start, size_t bytes) override {
++    // remapping would split the single MAP_JIT reservation on armv7
++    return DiscardSystemPages(start, bytes);
 +  }
 +
-+  bool DecommitPages(void* address, size_t size) override {
-+    return DiscardSystemPages(address, size);
++  bool SetPermissions(void* start, size_t bytes, Permission mode) override {
++    switch (mode) {
++      case kNoAccess:
++      case kNoAccessWillJitLater:
++        return DecommitPages(start, bytes);
++      default:
++        return true;
++    }
 +  }
++
++  base::BoundedPageAllocator pages;
 +};
 +
-+base::BoundedPageAllocator* g_legacy_jit_region = nullptr;
++JitMapping* jit_mapping = nullptr;
 +
 +}  // namespace
 +
-+// static
 +bool LegacyIosJitRegion::Reserve(size_t size) {
-+  CHECK_NULL(g_legacy_jit_region);
-+  const size_t alignment = NormalPage::kPageSize;
-+  size = RoundUp(size, alignment);
-+  void* mapped =
-+      mmap(nullptr, size + alignment, PROT_READ | PROT_WRITE | PROT_EXEC,
-+           MAP_PRIVATE | MAP_ANON | MAP_JIT, VM_MAKE_TAG(255), 0);
-+  if (mapped == MAP_FAILED) {
++  CHECK_NULL(jit_mapping);
++  constexpr size_t page = NormalPage::kPageSize;
++  constexpr size_t limit = std::numeric_limits<size_t>::max() - 2 * page;
++  if (!size || size > limit) {
 +    return false;
 +  }
-+  const Address begin = RoundUp(reinterpret_cast<Address>(mapped), alignment);
-+  g_legacy_jit_region = new base::BoundedPageAllocator(
-+      new JitRegionAllocator(), begin, size, alignment,
-+      base::PageInitializationMode::kRecommitOnly,
-+      base::PageFreeingMode::kDiscard);
++
++  const size_t bytes = RoundUp(size, page);
++  const int flags = MAP_JIT | MAP_ANON | MAP_PRIVATE;
++  void* memory = mmap(nullptr, bytes + page, PROT_EXEC | PROT_READ | PROT_WRITE,
++                      flags, VM_MAKE_TAG(255), 0);
++  if (memory == MAP_FAILED) {
++    return false;
++  }
++  Address start = RoundUp(reinterpret_cast<Address>(memory), page);
++  jit_mapping = new JitMapping(start, bytes);
 +  return true;
 +}
 +
-+// static
 +v8::PageAllocator* LegacyIosJitRegion::page_allocator() {
-+  return g_legacy_jit_region;
++  return jit_mapping ? &jit_mapping->pages : nullptr;
 +}
 +#endif  // V8_OS_IOS && V8_HOST_ARCH_32_BIT
  
@@ -461,13 +471,14 @@ diff --git a/v8/src/init/v8.cc b/v8/src/init/v8.cc
  #include "src/init/bootstrapper.h"
  #include "src/libsampler/sampler.h"
  #include "src/objects/elements.h"
-@@ -179,6 +180,13 @@
+@@ -179,6 +180,14 @@
    // it can apply to flag contradictions.
    base::g_abort_mode = ChooseAbortMode();
  
 +#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
 +  if (v8_flags.jit_region_mb && !v8_flags.jitless &&
-+      !LegacyIosJitRegion::Reserve(v8_flags.jit_region_mb * MB)) {
++      (v8_flags.jit_region_mb > SIZE_MAX / MB ||
++       !LegacyIosJitRegion::Reserve(v8_flags.jit_region_mb * MB))) {
 +    v8_flags.jitless = true;
 +  }
 +#endif
