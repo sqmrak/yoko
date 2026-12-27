@@ -5,7 +5,7 @@ ca15fca1919ee21b4b02e7e601cb20e1f612f063f319488ca59515eb2c48e23b  0003-v8-ios-ar
 909af520c77a4e0d2ed3369efd6e628f5d760f92087b6a46272fd8a995283098  0005-mojo-net-and-cpu-features-ios.patch
 35c3e659209a182eb51cb3a7fa3c669543b6b3104104a79fca00734dc1efa010  0006-content-shell-yoko-hooks.patch
 1a9fa4b66e36e489da750d869dd681eee38676bc011694ec1aceb886a1d15eb2  0007-viz-software-output-core-animation.patch
-5efc1e58e03e72647684b444f5bbf12165741bc61a91b0070edc72d316c30402  0008-media-h264-only-and-videotoolbox-guards.patch
+5f6b92e1680cb6127f28d1b19d78ccbb4296c9d260f7596005c22292c8ae6bf2  0008-media-h264-only-and-videotoolbox-guards.patch
 8f1e5643a7157eff3d6b3342ec91e033e95376bcf2a5d02997dd3b8f29ec0cc4  0009-fonts-coretext-and-icu-time-zone.patch
 d678f5e92fb34ec5608c2596067e1292f4d4f7fc12ca6e85798362eddae11c9f  0010-ui-legacy-availability-and-audio.patch
 6615d5ce5dad96b5cccd52266cbe3edf7938a604c59d2d780b19e5906e653f13  0011-web-view-and-date-controls-ios.patch
