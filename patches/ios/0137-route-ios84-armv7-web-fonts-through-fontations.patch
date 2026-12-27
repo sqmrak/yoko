@@ -1,0 +1,28 @@
+diff --git a/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc b/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
+--- a/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
++++ b/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
+@@ -13,6 +13,10 @@
+ #include "third_party/skia/include/core/SkTypeface.h"
+ #include "third_party/skia/include/ports/SkTypeface_fontations.h"
+ 
++#if BUILDFLAG(IS_IOS) && defined(ARCH_CPU_ARMEL)
++#include <CoreFoundation/CFBase.h>
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+ #include "third_party/blink/renderer/platform/fonts/win/dwrite_font_format_support.h"
+ #endif
+@@ -50,6 +54,13 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_APPLE)
++#if BUILDFLAG(IS_IOS) && defined(ARCH_CPU_ARMEL)
++  // keep downloaded faces out of CoreGraphics on the iOS 8.4 worker path
++  if (kCFCoreFoundationVersionNumber >= kCFCoreFoundationVersionNumber_iOS_8_4 &&
++      kCFCoreFoundationVersionNumber <= kCFCoreFoundationVersionNumber_iOS_8_x_Max) {
++    return SkTypeface_Make_Fontations(data, SkFontArguments());
++  }
++#endif
+   return skia::DefaultFontMgr()->makeFromData(data, 0);
+ #endif
+ 

@@ -17,6 +17,23 @@ function showScheme() {
 }
 dark.addEventListener("change", showScheme);
 showScheme();
+async function checkWebFonts(context) {
+    const faces = Array.from({length: 8}, (_, i) =>
+        new FontFace("YokoProbe" + i, "url(/webfont.ttf?face=" + i + ")"));
+    try {
+        await Promise.all(faces.map(face => face.load()));
+        for (const face of faces) {
+            document.fonts.add(face);
+            context.font = "24px " + face.family;
+            if (face.status !== "loaded" || !context.measureText("Привет").width ||
+                context.measureText("iiii").width !== context.measureText("WWWW").width)
+                throw Error("web font failed " + face.family);
+            context.fillText("Yoko 123", 0, 30);
+        }
+    } finally {
+        for (const face of faces) document.fonts.delete(face);
+    }
+}
 async function run() {
     const result = document.getElementById("result");
     const sample = document.querySelector("div");
@@ -25,6 +42,7 @@ async function run() {
         let previous = await frame();
         const canvas = document.createElement("canvas");
         const context = canvas.getContext("2d");
+        await checkWebFonts(context);
         context.font = "24px Helvetica";
         const digits = "0123456789 12:34 3.14";
         const reference = context.measureText(digits);

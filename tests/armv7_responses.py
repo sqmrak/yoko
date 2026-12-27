@@ -9,10 +9,13 @@ from urllib.parse import urlsplit
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
-        if url.path not in ("/armv7-responses.html", "/font-frames.html", "/armv7-input.html", "/rendering.html"):
+        if url.path == "/webfont.ttf":
+            data = (Path(__file__).resolve().parents[1] / "app/JetBrainsMono-Regular.ttf").read_bytes()
+            kind = "font/ttf"
+        elif url.path not in ("/armv7-responses.html", "/font-frames.html", "/armv7-input.html", "/rendering.html"):
             self.send_error(404)
             return
-        if url.query.startswith("stream="):
+        elif url.query.startswith("stream="):
             index = url.query[7:]
             if not index.isascii() or not index.isdigit() or len(index) > 2 or int(index) >= 32:
                 self.send_error(400)
