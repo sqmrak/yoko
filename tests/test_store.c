@@ -1,5 +1,5 @@
 #define _XOPEN_SOURCE 700
-#include "yk_store.h"
+#include <yoko.h>
 
 #include <stdio.h>
 #include <stdlib.h>

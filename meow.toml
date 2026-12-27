@@ -394,3 +394,26 @@ cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko
 [test.callback]
 src = ["tests/test_callback.c"]
 cflags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-Iengine/yoko_ios/core"]
+
+[slice.armv7]
+cc = "${MEOW_CLANG}"
+ar = "${MEOW_AR}"
+flags = ["-target", "armv7-apple-ios5.0", "-isysroot", "${MEOW_SDK_ARMV7}"]
+
+[slice.arm64]
+cc = "${MEOW_CLANG}"
+ar = "${MEOW_AR}"
+flags = ["-target", "arm64-apple-ios7.0", "-isysroot", "${MEOW_SDK_ARM64}"]
+
+[target.yoko-core]
+slices = ["armv7", "arm64"]
+link = "archive"
+output = "build/lib/${slice}/libyoko.a"
+cflags = ["-std=c99", "-Os", "-Wall", "-Wextra"]
+[[target.yoko-core.src]]
+files = ["engine/yoko_ios/core/*.c"]
+
+[fat.libyoko]
+from = "yoko-core"
+lipo = "${LIPO}"
+output = "build/lib/libyoko.a"
