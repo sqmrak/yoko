@@ -1,0 +1,43 @@
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+@@ -14,9 +14,14 @@
+ 
+ namespace {
+ 
+-std::map<gfx::AcceleratedWidget, CALayerFrameSinkProvider*>&
+-WidgetToSinkProviderMap() {
+-  static std::map<gfx::AcceleratedWidget, CALayerFrameSinkProvider*> map;
++// a strong registry would keep its own dealloc cleanup from running
++struct SinkEntry {
++  __weak CALayerFrameSinkProvider* provider;
++  __weak CALayer* layer;
++};
++
++std::map<gfx::AcceleratedWidget, SinkEntry>& WidgetToSinkProviderMap() {
++  static std::map<gfx::AcceleratedWidget, SinkEntry> map;
+   return map;
+ }
+ 
+@@ -65,8 +70,12 @@
+ #endif
+     static uint64_t last_sequence_number = 0;
+     _view_handle = ++last_sequence_number;
++    // UIKit creates the layer on the main thread, before the GPU can look it up
++    CALayer* backing = self.layer;
+     std::lock_guard<std::mutex> guard(g_provider_lock);
+-    WidgetToSinkProviderMap().insert(std::make_pair(_view_handle, self));
++    auto& entry = WidgetToSinkProviderMap()[_view_handle];
++    entry.provider = self;
++    entry.layer = backing;
+   }
+   return self;
+ }
+@@ -88,6 +97,6 @@
+   if (found == WidgetToSinkProviderMap().end()) {
+     return nullptr;
+   }
+-  return found->second;
++  return found->second.provider;
+ }
+ @end
