@@ -10,7 +10,7 @@ index 80b39be..fd7322b 100644
 +      # objects built for a newer ios target than the link floor produce
 +      # expected version warnings; do not make those warnings fatal
 +      if (is_apple && use_lld &&
-+          (!is_ios || ios_link_deployment_target == ios_deployment_target)) {
++          (!is_ios || ios_runtime_version == ios_deployment_target)) {
          # The Apple linker issues duplicate `-rpath` warnings which become fatal
          # errors. We only apply fatal warnings when using lld.
          ldflags += [ "-Wl,-fatal_warnings" ]

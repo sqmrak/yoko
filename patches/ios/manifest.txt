@@ -33,7 +33,7 @@ bfb41867c0093c3f6d03cc0eeadc70a30e9c49b367f9663f3959db11a3be6ba5  0030-import-fo
 e56a22d6df2d97c5019e990aedb96c1c2eff9ac845e39ff25e5c97a40481c1e9  0033-declare-nsobject-in-the-ios-process-header.patch
 5d1d308cebd2631712ab03978c0fd6f9193e558da2a928b2ed13ff73cf337596  0034-use-cgfloat-literals-for-the-text-selection-scale.patch
 eda584f224200801f0d0a17b782710f929d1fd83b72aaf2b9ba733a79a69b1db  0035-use-cgfloat-for-the-keyboard-height.patch
-8ab14dce2e5c7f372b1644145f3bd497a093bf7920d2dffc078e69d59c24d5a0  0036-keep-ios-link-version-warnings-nonfatal.patch
+483c12b8dd7437173a5dbf1683bf1459e432d89d69484bbe4f07e6f5ad3e3982  0036-keep-ios-link-version-warnings-nonfatal.patch
 6c6aafa7a46c42eaaa470d2aa7666f73b6bd3edb6f60b2024ec5ef30fcd30d79  0037-use-small-partition-pools-for-yoko.patch
 95eacee89c4e628b1689d222405718b5604d10ccca091840a19174c0e95e0318  0038-check-optional-scroll-delegates.patch
 ee569220656c84578ddc25ff8a95fe433e5d2dbe6589665f0fbfe6859bb1dc19  0039-present-metal-frames-in-the-web-view.patch
