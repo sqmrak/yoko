@@ -1,0 +1,44 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -130,11 +130,6 @@
+     self.multipleTouchEnabled = YES;
+     self.autoresizingMask =
+         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+-    [[NSNotificationCenter defaultCenter]
+-        addObserver:self
+-           selector:@selector(keyboardWillChangeFrame:)
+-               name:UIKeyboardWillChangeFrameNotification
+-             object:nil];
+   }
+   return self;
+ }
+@@ -255,6 +250,8 @@
+   UIScrollView* view = (UIScrollView*)[self superview];
+   [view removeObserver:self
+             forKeyPath:NSStringFromSelector(@selector(contentInset))];
++  _keyboardHeight = 0;
++  _viewOffsetDuringTouchSequence.reset();
+   [self removeFromSuperview];
+ }
+ 
+@@ -289,7 +286,19 @@
+ }
+ 
+ - (void)updateView:(UIScrollView*)view {
++  if (self.superview == view) {
++    [view bringSubviewToFront:self];
++    return;
++  }
++  if (self.superview) {
++    [self removeView];
++  }
+   [view addSubview:self];
++  [[NSNotificationCenter defaultCenter]
++      addObserver:self
++         selector:@selector(keyboardWillChangeFrame:)
++             name:UIKeyboardWillChangeFrameNotification
++           object:nil];
+   view.scrollEnabled = NO;
+   // Remove all existing gestureRecognizers since the header might be reused.
+   // on iOS 5 UIScrollView can still use a removed recognizer when

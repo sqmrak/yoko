@@ -121,3 +121,4 @@ c8dbff967d41c5c9ab8da1ea1f1a78be89bd06aab4e008ed93cc3d2febcb1c70  0120-drop-unus
 33988ec1935cb8bf6f9db48c15d2075ddb8ff9fe88d96f4781849080bfd83bf3  0121-pass-video-occlusion-rects-directly.patch
 bfa660feebb6f94413dd6679aefa89b2697537def06d63f1f34b80e566c78aa9  0122-reduce-v8-locale-copies.patch
 f8ac292c3644335297c9d6272efdfe5f01fbb505e5531cbd5677cf3f27b1adb8  0126-release-detached-ios-frame-providers.patch
+7d59c31c4c69a5da83ea39601c2204b9c8c3cb9dca308168215a9aee86d90a89  0127-balance-ios-widget-observers-on-reattach.patch
