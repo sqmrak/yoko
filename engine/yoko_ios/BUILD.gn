@@ -190,7 +190,7 @@ source_set("shell") {
 executable("yoko") {
   sources = [
     "//content/shell/app/shell_main.cc",
-    "shell/yk_main.cc",
+    "shell/yk_startup.cc",
   ]
   output_name = "Yoko"
   testonly = true

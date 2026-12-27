@@ -16,20 +16,57 @@ static inline int yk_large_heap(uint64_t physical_bytes) {
     return physical_bytes >= (1536ULL << 20);
 }
 
+typedef struct {
+    unsigned video_mb;
+    unsigned audio_mb;
+    unsigned gpu_mb;
+    unsigned gpu_cache_kb;
+    unsigned raster_threads;
+    int low_end;
+    int use_rgba4444;
+} yk_page_budget;
+
+static inline yk_page_budget yk_budget_for_page(uint64_t bytes, unsigned cores,
+                                                int armv7, int limit_sgx) {
+    const int small = yk_small_address_space(bytes);
+    const int tiny = bytes && bytes <= (384ULL << 20);
+    const int small_gpu = tiny || (armv7 && small);
+    yk_page_budget budget;
+    budget.video_mb = small ? 15 : 30;
+    budget.audio_mb = small ? 2 : 4;
+    if (tiny) {
+        budget.video_mb = 8;
+        budget.audio_mb = 1;
+    }
+    budget.low_end = armv7 || !yk_large_heap(bytes);
+    budget.use_rgba4444 = tiny;
+    budget.gpu_cache_kb = budget.low_end ? 1024 : 4096;
+    budget.raster_threads = small_gpu || cores < 4 ? 1 : 2;
+    budget.gpu_mb = 48;
+    if (small_gpu)
+        budget.gpu_mb = 16;
+    else if (!limit_sgx && bytes >= (768ULL << 20))
+        budget.gpu_mb = yk_large_heap(bytes) ? 144 : 96;
+    return budget;
+}
+
 static inline const char *yk_arm64_v8_flags(uint64_t physical_bytes, unsigned cores) {
     if (physical_bytes < (768ULL << 20))
         return "";
     if (!yk_large_heap(physical_bytes))
-        return "--no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=250"
+        return "--no-optimize-for-size --max-semi-space-size=4 --invocation-count-for-maglev=200"
+               " --invocation-count-for-turbofan=2500"
                " --concurrent-maglev-max-threads=1 --concurrent-turbofan-max-threads=1"
                " --concurrent-marking-max-worker-num=1 --concurrent-recompilation-queue-length=3";
     /* leave a core for the page when both compilation queues have work */
     if (cores < 4)
-        return "--no-optimize-for-size --max-semi-space-size=4 --invocation-count-for-maglev=200"
+        return "--no-optimize-for-size --max-semi-space-size=4 --invocation-count-for-maglev=180"
+               " --invocation-count-for-turbofan=2000"
                " --concurrent-maglev-max-threads=1 --concurrent-turbofan-max-threads=1"
                " --no-concurrent-sparkplug --baseline-batch-compilation-threshold=2048"
                " --concurrent-marking-max-worker-num=1 --concurrent-recompilation-queue-length=3";
-    return "--no-optimize-for-size --invocation-count-for-maglev=200"
+    return "--no-optimize-for-size --invocation-count-for-maglev=180"
+           " --invocation-count-for-turbofan=2000"
            " --concurrent-maglev-max-threads=2 --concurrent-turbofan-max-threads=2";
 }
 
@@ -44,11 +81,12 @@ static inline const char *yk_armv7_v8_flags(uint64_t physical_bytes, int unrestr
                " --no-concurrent-recompilation --no-concurrent-sparkplug"
                " --no-concurrent-marking --no-concurrent-sweeping";
     if (!yk_small_address_space(physical_bytes))
-        return " --no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=250"
+        return " --no-optimize-for-size --max-semi-space-size=4 --invocation-count-for-maglev=200"
+               " --invocation-count-for-turbofan=2500"
                " --concurrent-marking-max-worker-num=1 --concurrent-recompilation-queue-length=3";
     /* keep short bursts in Maglev before spending a second core on TurboFan */
-    return " --no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=250"
-           " --invocation-count-for-turbofan=6000 --flush-baseline-code --bytecode-old-age=3"
+    return " --no-optimize-for-size --max-semi-space-size=2 --invocation-count-for-maglev=200"
+           " --invocation-count-for-turbofan=3000 --flush-baseline-code --bytecode-old-age=3"
            " --concurrent-maglev-max-threads=1 --concurrent-turbofan-max-threads=1"
            " --concurrent-recompilation-queue-length=2 --no-concurrent-sparkplug"
            " --baseline-batch-compilation-threshold=2048"

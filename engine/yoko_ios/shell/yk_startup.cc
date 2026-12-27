@@ -33,15 +33,45 @@ const char *kEnabledFeatures =
     // keep offscreen tiles from competing with visible layers on the EAGL queue
     "SmallerInterestArea:size_in_pixels/1200";
 
-const char *kDisabledFeatures =
+constexpr char kDisabledFeatures[] =
+    // site storage and ad auctions share the renderer's heap
+    "BrowsingTopics,ConversionMeasurement,DIPS,FencedFrames,Fledge,"
+    "InterestGroupStorage,PrivacySandboxAdsAPIsM1Override,"
+    "PrivateAggregationApi,SharedStorageAPI,"
+    // keep the same memory policy across Chromium releases
     "MemoryCacheStrongReference,NavigationPredictor,"
-    "PartitionAllocUseDenserDistribution,"
-    "PrivacySandboxAdsAPIsM1Override,Fledge,InterestGroupStorage,"
-    "BrowsingTopics,SharedStorageAPI,ConversionMeasurement,"
-    "PrivateAggregationApi,FencedFrames,DIPS,"
-    "UpdatedDeviceMemoryLimitsFor2026,"
-    "CanvasResourceIsWebGPUCompatible,"
-    "FallbackToSWIfGLES3NotSupported,GpuPersistentCache";
+    "PartitionAllocUseDenserDistribution,UpdatedDeviceMemoryLimitsFor2026,"
+    // EAGL exposes ES 2 and has no WebGPU resources
+    "CanvasResourceIsWebGPUCompatible,GpuPersistentCache,FallbackToSWIfGLES3NotSupported";
+
+void AppendPageSwitches(std::vector<std::string> &flags, const yk_page_budget &budget,
+                        bool software_only) {
+    flags.push_back("--mse-audio-buffer-size-limit-mb=" + std::to_string(budget.audio_mb));
+    flags.push_back("--mse-video-buffer-size-limit-mb=" + std::to_string(budget.video_mb));
+    flags.push_back("--max-active-webgl-contexts=8");
+    if (budget.low_end) {
+        flags.push_back("--enable-low-end-device-mode");
+        if (!budget.use_rgba4444)
+            flags.push_back("--disable-rgba-4444-textures");
+    }
+    if (software_only) {
+        flags.push_back("--disable-gpu");
+        flags.push_back("--disable-gpu-compositing");
+        return;
+    }
+    // CPU raster requests client buffers that the EAGL backend cannot create
+    flags.insert(flags.end(), {
+        "--enable-gpu-rasterization",
+        "--ignore-gpu-blocklist",
+        "--disable-skia-graphite",
+        "--disable-gpu-memory-buffer-video-frames",
+        "--disable-gpu-memory-buffer-compositor-resources",
+    });
+    flags.push_back("--num-raster-threads=" + std::to_string(budget.raster_threads));
+    flags.push_back("--gpu-disk-cache-size-kb=" + std::to_string(budget.gpu_cache_kb));
+    flags.push_back("--force-gpu-mem-available-mb=" + std::to_string(budget.gpu_mb));
+    flags.push_back("--force-gpu-mem-discardable-limit-mb=" + std::to_string(budget.gpu_mb / 2));
+}
 
 bool Exists(const std::string &path) {
     return !path.empty() && access(path.c_str(), F_OK) == 0;
@@ -204,9 +234,7 @@ int ProbeMappedJit() {
     return RunCode(memory, 13);
 }
 
-/* each probe is a child, because an execute that the kernel refuses can leave
-   the process in a fault loop that never returns
-   dear kernel, can i run this? blink twice if you can still hear me */
+/* isolate a rejected executable mapping so a fault cannot trap the browser */
 int RunProbeInChild(int (*probe)()) {
     pid_t child = fork();
     if (child < 0)
@@ -306,74 +334,21 @@ int main(int argc, char **argv) {
     switches.push_back("--autoplay-policy=no-user-gesture-required");
     switches.push_back("--disable-lcd-text");
     switches.push_back(std::string("--user-data-dir=") + data + "/profile");
-    switches.push_back(std::string("--kept-web-fonts=") + cache + "/Web Fonts");
     switches.push_back(std::string("--enable-features=") + kEnabledFeatures);
     switches.push_back(std::string("--disable-features=") + kDisabledFeatures);
     switches.push_back("--disable-back-forward-cache");
 
-    uint64_t memory = PhysicalBytes();
-    bool little = memory > 0 && memory <= 384ull * 1024 * 1024;
+    const uint64_t memory = PhysicalBytes();
     const unsigned cores = ActiveCores();
-    bool low_end = true;
-    bool small_gpu = little;
-    bool limit_sgx_memory = false;
 #if defined(__arm__) && !defined(__arm64__)
-    limit_sgx_memory = yk_limit_sgx_memory(kCFCoreFoundationVersionNumber,
-                               kCFCoreFoundationVersionNumber_iOS_6_0,
-                               kCFCoreFoundationVersionNumber_iOS_7_0);
-    if (yk_small_address_space(memory)) {
-        small_gpu = true;
-    }
-#elif defined(__arm64__)
-    low_end = !yk_large_heap(memory);
+    const bool limit_sgx = yk_limit_sgx_memory(kCFCoreFoundationVersionNumber,
+                                              kCFCoreFoundationVersionNumber_iOS_6_0,
+                                              kCFCoreFoundationVersionNumber_iOS_7_0);
+    const auto budget = yk_budget_for_page(memory, cores, 1, limit_sgx);
+#else
+    const auto budget = yk_budget_for_page(memory, cores, 0, 0);
 #endif
-    switches.push_back(little ? "--mse-video-buffer-size-limit-mb=8"
-                              : "--mse-video-buffer-size-limit-mb=30");
-    switches.push_back(little ? "--mse-audio-buffer-size-limit-mb=1"
-                              : "--mse-audio-buffer-size-limit-mb=4");
-    if (!little && yk_small_address_space(memory)) {
-        switches.pop_back();
-        switches.pop_back();
-        switches.push_back("--mse-video-buffer-size-limit-mb=15");
-        switches.push_back("--mse-audio-buffer-size-limit-mb=2");
-    }
-    switches.push_back("--max-active-webgl-contexts=8");
-    if (low_end && !Exists(data + "/nolowend")) {
-        switches.push_back("--enable-low-end-device-mode");
-        if (!little)
-            switches.push_back("--disable-rgba-4444-textures");
-    }
-    if (Exists(data + "/nogpu")) {
-        switches.push_back("--disable-gpu");
-        switches.push_back("--disable-gpu-compositing");
-    } else {
-        switches.push_back("--disable-skia-graphite");
-        // CPU raster requests client-buffer surfaces that the EAGL backend cannot create
-        switches.push_back("--enable-gpu-rasterization");
-        switches.push_back("--ignore-gpu-blocklist");
-        switches.push_back("--disable-gpu-memory-buffer-compositor-resources");
-        switches.push_back("--disable-gpu-memory-buffer-video-frames");
-        // bound speculative tile work while Blink and V8 share the same process
-        if (small_gpu || cores < 4)
-            switches.push_back("--num-raster-threads=1");
-        else
-            switches.push_back("--num-raster-threads=2");
-        switches.push_back(low_end ? "--gpu-disk-cache-size-kb=1024"
-                                   : "--gpu-disk-cache-size-kb=4096");
-        if (small_gpu) {
-            switches.push_back("--force-gpu-mem-available-mb=16");
-            switches.push_back("--force-gpu-mem-discardable-limit-mb=8");
-        } else if (!limit_sgx_memory && memory >= 1536ull * 1024 * 1024) {
-            switches.push_back("--force-gpu-mem-available-mb=144");
-            switches.push_back("--force-gpu-mem-discardable-limit-mb=72");
-        } else if (!limit_sgx_memory && memory >= 768ull * 1024 * 1024) {
-            switches.push_back("--force-gpu-mem-available-mb=96");
-            switches.push_back("--force-gpu-mem-discardable-limit-mb=48");
-        } else {
-            switches.push_back("--force-gpu-mem-available-mb=48");
-            switches.push_back("--force-gpu-mem-discardable-limit-mb=24");
-        }
-    }
+    AppendPageSwitches(switches, budget, Exists(data + "/nogpu"));
     if (!IsPad())
         switches.push_back("--enable-blink-features=VideoFullscreenOrientationLock");
 #if defined(__arm__) && !defined(__arm64__)
