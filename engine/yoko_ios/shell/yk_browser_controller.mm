@@ -343,7 +343,28 @@ public:
 
     void DidChangeVisibleSecurityState() override { Changed(); }
     void DidStartLoading() override { Changed(); }
-    void DidStopLoading() override { Changed(); }
+    void DidFirstVisuallyNonEmptyPaint() override { RevealPage(); }
+    void OnFirstContentfulPaintInPrimaryMainFrame() override { RevealPage(); }
+
+    void DidStopLoading() override {
+        // empty documents may finish without a nonempty paint
+        RevealPage();
+        Changed();
+    }
+
+    void RevealPage() {
+        UIView *page = ViewForShell(tab_.shell);
+        if (!page || page.alpha != 0)
+            return;
+        page.alpha = 1;
+        if (page.window && !YKReducedMotion()) {
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @0;
+            fade.toValue = @1;
+            fade.duration = 0.20;
+            [page.layer addAnimation:fade forKey:@"yk.page"];
+        }
+    }
     void LoadProgressChanged(double progress) override {
         tab_.progress = progress;
         if (tab_ == [browser_ selectedTab])
@@ -1914,6 +1935,9 @@ static double LaunchSpring(double seconds) {
         contents->GetMutableRendererPrefs()->accept_languages = LanguageList();
         contents->SyncRendererPrefs();
     }
+    // keep the themed surface visible while Chromium still has a blank backing store
+    if (tab.fromNtp && _theme.isDark)
+        ViewForShell(shell).alpha = 0;
     [tab startObserving];
     [self refreshTab:tab];
     if (popup)
