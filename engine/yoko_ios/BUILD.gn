@@ -128,6 +128,8 @@ source_set("shell") {
     "shell/yk_app_icon.h",
     "shell/yk_app_icon.m",
     "shell/yk_application.mm",
+    "shell/yk_main.mm",
+    "shell/yk_startup.h",
     "shell/yk_blink_time.h",
     "core/yk_address.h",
     "shell/yk_browser.h",

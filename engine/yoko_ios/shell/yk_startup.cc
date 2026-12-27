@@ -1,3 +1,4 @@
+#include "yoko_ios/shell/yk_startup.h"
 #include "yoko_ios/core/yk_jit_start.h"
 #include "yoko_ios/shell/yk_memory_budget.h"
 
@@ -330,7 +331,7 @@ void RotateLogs(const std::string &data) {
 
 }  // namespace
 
-int main(int argc, char **argv) {
+int YokoRun(int argc, char **argv, bool interpreter_only) {
     std::string exe = ExecutablePath(argv[0]);
     std::string home = HomeDirectory();
     std::string data = DataDirectory(exe, home);
@@ -380,8 +381,8 @@ int main(int argc, char **argv) {
 #endif
 
     CFBundleRef bundle = CFBundleGetMainBundle();
-    bool interpreter = bundle && CFBundleGetValueForInfoDictionaryKey(
-        bundle, CFSTR("YKInterpreterBuild")) == kCFBooleanTrue;
+    bool interpreter = interpreter_only || (bundle && CFBundleGetValueForInfoDictionaryKey(
+        bundle, CFSTR("YKInterpreterBuild")) == kCFBooleanTrue);
     const bool disabled = interpreter || yoko::JitDisabled(data);
     CodeMode mode = disabled ? CodeMode::kNone : ProbeCode();
     // a user who disabled JIT can request a fresh probe on the next launch
