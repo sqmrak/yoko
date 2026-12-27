@@ -1,0 +1,33 @@
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -3300,6 +3300,9 @@
+     return gfx::Rect();
+   }
+ 
++  if (quads.size() == 1)
++    return view->FrameToViewport(
++        gfx::ToEnclosingRect(quads.front().BoundingBox()));
+   gfx::RectF result;
+   for (auto& quad : quads) {
+     result.Union(quad.BoundingBox());
+@@ -3476,6 +3478,8 @@
+     return gfx::RectF();
+   }
+ 
++  if (quads.size() == 1)
++    return quads.front().BoundingBox();
+   gfx::RectF result;
+   for (auto& quad : quads) {
+     result.Union(quad.BoundingBox());
+diff --git a/third_party/blink/renderer/core/exported/web_element.cc b/third_party/blink/renderer/core/exported/web_element.cc
+--- a/third_party/blink/renderer/core/exported/web_element.cc
++++ b/third_party/blink/renderer/core/exported/web_element.cc
+@@ -367,6 +367,7 @@
+ 
+   std::vector<gfx::Rect> result;
+   Vector<gfx::RectF> rects = element->GetClientRectsNoAdjustment();
++  result.reserve(rects.size());
+   for (const gfx::RectF& rect : rects) {
+     result.emplace_back(view->FrameToViewport(gfx::ToEnclosingRect(rect)));
+   }
