@@ -1,0 +1,22 @@
+diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
+--- a/components/input/web_input_event_builders_ios.mm
++++ b/components/input/web_input_event_builders_ios.mm
+@@ -135,12 +135,15 @@
+                                              [event force]);
+ 
+   touch.state = ToWebTouchPointState(event, was_changed);
+-  gfx::PointF window_location = gfx::PointF([event locationInView:nil]);
+-  touch.SetPositionInScreen(window_location);
++  // iOS 5 to 7 rotate the root view inside a portrait window. the saved
++  // widget offset only accounts for translation, so both axes must match
++  UIView* root = view.window.rootViewController.view;
++  gfx::PointF screen_location([event locationInView:root ? root : view]);
++  touch.SetPositionInScreen(screen_location);
+ 
+   gfx::PointF view_location;
+   if (view_offset) {
+-    view_location = gfx::PointF(window_location);
++    view_location = screen_location;
+     view_location += view_offset.value();
+   } else {
+     view_location = gfx::PointF([event locationInView:view]);
