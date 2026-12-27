@@ -61,7 +61,7 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
 diff --git a/third_party/blink/renderer/platform/scheduler/main_thread/main_thread_scheduler_impl.cc b/third_party/blink/renderer/platform/scheduler/main_thread/main_thread_scheduler_impl.cc
 --- a/third_party/blink/renderer/platform/scheduler/main_thread/main_thread_scheduler_impl.cc
 +++ b/third_party/blink/renderer/platform/scheduler/main_thread/main_thread_scheduler_impl.cc
-@@ -2869,8 +2869,15 @@
+@@ -2869,8 +2869,16 @@
        main_thread_only().main_frame_prioritization_state =
            RenderingPrioritizationState::kRenderingStarvedByRenderBlocking;
      } else {
@@ -69,7 +69,8 @@ diff --git a/third_party/blink/renderer/platform/scheduler/main_thread/main_thre
 +#if BUILDFLAG(IS_IOS)
 +      const auto interval = main_thread_only().compositor_frame_interval;
 +      if (interval.is_positive()) {
-+        threshold = std::min(threshold, interval * 2);
++        const bool scrolling = current_use_case() == UseCase::kCompositorGesture;
++        threshold = std::min(threshold, scrolling ? interval : interval * 2);
 +      }
 +#endif
        if (task_timing.end_time() - main_thread_only().last_frame_time >=
