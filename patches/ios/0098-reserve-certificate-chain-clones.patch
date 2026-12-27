@@ -1,0 +1,11 @@
+diff --git a/net/cert/x509_certificate.cc b/net/cert/x509_certificate.cc
+--- a/net/cert/x509_certificate.cc
++++ b/net/cert/x509_certificate.cc
+@@ -633,6 +633,7 @@
+ std::vector<bssl::UniquePtr<CRYPTO_BUFFER>> X509Certificate::CopyCertBuffers()
+     const {
+   std::vector<bssl::UniquePtr<CRYPTO_BUFFER>> result;
++  result.reserve(cert_buffers_.size());
+   for (const auto& buffer : cert_buffers_) {
+     result.push_back(bssl::UpRef(buffer));
+   }
