@@ -46,6 +46,10 @@ static inline int yk_wide_toolbar(int tablet, double width) {
     return tablet && width >= 700;
 }
 
+static inline int yk_home_buttons(int classic, int wide, int new_tab, int editing) {
+    return new_tab && !editing && (classic || !wide);
+}
+
 static inline double yk_home_top(int landscape, double height, double logo_height) {
     /* leave room for the search field, both actions and a row of sites */
     double top = landscape ? (height - logo_height - 270) * 0.4 : height * 0.06;

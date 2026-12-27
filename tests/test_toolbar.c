@@ -1,8 +1,30 @@
 #include "yk_toolbar.h"
+#include "yk_appearance.h"
 
 #include <assert.h>
 
 int main(void) {
+    assert(!yk_classic_available(0));
+    assert(!yk_classic_available(4));
+    assert(yk_classic_available(5));
+    assert(yk_classic_available(6));
+    assert(yk_classic_available(7));
+    assert(!yk_classic_available(8));
+    assert(!yk_classic_available(15));
+    for (int classic = 0; classic <= 1; ++classic) {
+        assert(yk_theme_allowed(classic, YKThemeLight));
+        assert(yk_theme_allowed(classic, YKThemeDark));
+        assert(yk_theme_allowed(classic, YKThemeBlack) == !classic);
+        assert(!yk_theme_allowed(classic, -1));
+        assert(!yk_theme_allowed(classic, 3));
+    }
+
+    for (int wide = 0; wide <= 1; ++wide) {
+        assert(yk_home_buttons(1, wide, 1, 0));
+        assert(!yk_home_buttons(1, wide, 1, 1));
+        assert(!yk_home_buttons(1, wide, 0, 0));
+        assert(yk_home_buttons(0, wide, 1, 0) == !wide);
+    }
     assert(!yk_wide_toolbar(0, 932));
     assert(!yk_wide_toolbar(1, 699));
     assert(yk_wide_toolbar(1, 700));
