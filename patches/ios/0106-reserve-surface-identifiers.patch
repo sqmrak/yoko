@@ -1,0 +1,11 @@
+diff --git a/components/viz/service/surfaces/surface_manager.cc b/components/viz/service/surfaces/surface_manager.cc
+--- a/components/viz/service/surfaces/surface_manager.cc
++++ b/components/viz/service/surfaces/surface_manager.cc
+@@ -182,6 +182,7 @@
+ 
+ std::vector<SurfaceId> SurfaceManager::GetCreatedSurfaceIds() const {
+   std::vector<SurfaceId> surface_ids;
++  surface_ids.reserve(surface_map_.size());
+   for (auto& map_entry : surface_map_)
+     surface_ids.push_back(map_entry.first);
+   return surface_ids;
