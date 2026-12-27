@@ -1,0 +1,33 @@
+diff --git a/cc/trees/property_tree.cc b/cc/trees/property_tree.cc
+--- a/cc/trees/property_tree.cc
++++ b/cc/trees/property_tree.cc
+@@ -2021,7 +2021,7 @@
+     const MutatorHost* main_thread_mutator_host) {
+   DCHECK(!property_trees()->is_main_thread());
+   TRACE_EVENT0("cc", "ScrollTree::CollectScrollDeltas");
+-  for (auto map_entry : synced_scroll_offset_map_) {
++  for (const auto& map_entry : synced_scroll_offset_map_) {
+     // The presence of a non-null mutator_host indicates that there is a
+     // ready-to-commit main frame, hence we are pipelining this main frame.
+     bool pipeline = main_thread_mutator_host;
+@@ -2041,8 +2041,9 @@
+     ElementId id = map_entry.first;
+ 
+     std::optional<TargetSnapAreaElementIds> snap_target_ids;
+-    if (snapped_elements.contains(id))
+-      snap_target_ids = snapped_elements.at(id);
++    auto snap = snapped_elements.find(id);
++    if (snap != snapped_elements.end())
++      snap_target_ids = snap->second;
+ 
+     // Snap targets are set at the end of scroll offset animations (i.e when the
+     // animation state is updated to FINISHED). The state can be updated after
+@@ -2065,7 +2066,7 @@
+ }
+ 
+ void ScrollTree::CollectScrollDeltasForTesting(bool use_fractional_deltas) {
+-  for (auto map_entry : synced_scroll_offset_map_) {
++  for (const auto& map_entry : synced_scroll_offset_map_) {
+     PullDeltaForMainThread(map_entry.second.get(), use_fractional_deltas,
+                            /* next_bmf */ false);
+   }
