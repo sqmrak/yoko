@@ -1,0 +1,187 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -439,9 +439,9 @@
+     return;
+   }
+ 
+-  CHECK(_view);
+-  _view->ImeFinishComposingText(false);
+   _markedText.clear();
++  if (_view)
++    _view->ImeFinishComposingText(false);
+ }
+ 
+ - (CGRect)selectionClipRect {
+@@ -459,7 +459,8 @@
+ }
+ 
+ - (void)handleEditCommands:(const std::vector<std::string>&)commands {
+-  CHECK(_view);
++  if (!_view)
++    return;
+   // If there's a pending key down event, forward it along with the edit
+   // commands to the renderer. This allows the renderer to associate the
+   // commands with the keyboard event that triggered them.
+@@ -475,6 +476,8 @@
+   // No pending key event - execute the edit commands directly. This handles
+   // cases where commands are triggered by non-keyboard input.
+   for (const auto& command : commands) {
++    if (!_view)
++      return;
+     _view->ExecuteEditCommand(command);
+   }
+ }
+@@ -640,7 +643,10 @@
+ - (void)handleKeyEntry:(BEKeyEntry*)entry
+     withCompletionHandler:
+         (void (^)(BEKeyEntry* theEvent, BOOL wasHandled))completionHandler {
+-  CHECK(_view);
++  if (!_view) {
++    completionHandler(entry, NO);
++    return;
++  }
+ 
+   input::NativeWebKeyboardEvent nativeEvent(
+       (base::apple::OwnedBEKeyEntry(entry)));
+@@ -665,7 +671,7 @@
+   BOOL handled = [[self asyncInputDelegate]
+       shouldDeferEventHandlingToSystemForTextInput:self
+                                            context:contextForKeyDown];
+-  if (!handled) {
++  if (!handled && _view && _currentKeyDownEvent) {
+     // The system did not handle the event (e.g., the user pressed Enter).
+     auto event = std::exchange(_currentKeyDownEvent, std::nullopt);
+     // Reset to kKeyDown so Blink dispatches both keydown and keypress events.
+@@ -767,7 +773,8 @@
+                 (void (^)(NSArray<UITextSelectionRect*>* rects))
+                     completionHandler {
+   auto* state = [self editState];
+-  if (!state || !state->selection.is_empty()) {
++  if (!state || !state->selection.is_empty() || !state->value ||
++      state->selection.start() > state->value->size()) {
+     completionHandler(@[]);
+     return;
+   }
+@@ -1068,7 +1075,8 @@
+ }
+ 
+ - (void)insertText:(NSString*)text {
+-  CHECK(_view);
++  if (!_view)
++    return;
+   if (auto event = std::exchange(_currentKeyDownEvent, std::nullopt)) {
+     // If this insert was triggered by a key down event, forward it to the
+     // renderer as kKeyDown. This ensures both keydown and keypress events
+@@ -1114,6 +1122,8 @@
+ 
+ - (void)setMarkedText:(nullable NSString*)markedText
+         selectedRange:(NSRange)selectedRange {
++  if (!_view)
++    return;
+   _markedText = base::SysNSStringToUTF16(markedText);
+   std::vector<ui::ImeTextSpan> imeTextSpans;
+   if (_markedText.length() > 0) {
+@@ -1124,13 +1134,14 @@
+     imeTextSpans.push_back(span);
+   }
+ 
+-  CHECK(_view);
+   if (auto event = std::exchange(_currentKeyDownEvent, std::nullopt)) {
+     // If an Input Method Editor is processing key input and the event is
+     // keydown, keyCode should return 229, see:
+     // https://lists.w3.org/Archives/Public/www-dom/2010JulSep/att-0182/keyCode-spec.html
+     event->windows_key_code = 0xE5;  // VKEY_PROCESSKEY
+     _view->SendKeyEvent(*event);
++    if (!_view)
++      return;
+   }
+   _view->ImeSetComposition(_markedText, imeTextSpans,
+                            gfx::Range::InvalidRange(), selectedRange.location,
+@@ -1294,7 +1305,7 @@
+ 
+ - (void)onUpdateTextInputState:(const ui::mojom::TextInputState&)state
+                     withBounds:(CGRect)bounds {
+-  [_extendedTextInputTraits updateFromTextInputState:state];
++  BOOL changed = [_extendedTextInputTraits updateFromTextInputState:state];
+   bool editable = state.type != ui::TextInputType::TEXT_INPUT_TYPE_NONE &&
+                   state.mode != ui::TextInputMode::TEXT_INPUT_MODE_NONE;
+   [self setIsEditable:editable];
+@@ -1304,7 +1315,7 @@
+     // policy is manual.
+     if (state.last_vk_visibility_request ==
+         ui::mojom::VirtualKeyboardVisibilityRequest::SHOW) {
+-      [self showKeyboard:(state.value && !state.value->empty())
++      [self showKeyboard:changed
+               withBounds:bounds];
+     } else if (state.last_vk_visibility_request ==
+                ui::mojom::VirtualKeyboardVisibilityRequest::HIDE) {
+@@ -1313,20 +1324,23 @@
+   } else if (state.always_hide_ime || !editable) {
+     [self hideKeyboard];
+   } else if (state.show_ime_if_needed) {
+-    [self showKeyboard:(state.value && !state.value->empty())
++    [self showKeyboard:changed
+             withBounds:bounds];
+   }
+ }
+ 
+-- (void)showKeyboard:(bool)has_text withBounds:(CGRect)bounds {
++- (void)showKeyboard:(bool)traitsChanged withBounds:(CGRect)bounds {
+   self.frame = bounds;
+-  [self becomeFirstResponder];
+-  [self reloadInputViews];
++  // reloading during insertText can interrupt an active composition
++  if (![self isFirstResponder])
++    [self becomeFirstResponder];
++  else if (traitsChanged)
++    [self reloadInputViews];
+ }
+ 
+ - (void)hideKeyboard {
+-  [self resignFirstResponder];
+-  [self reloadInputViews];
++  if ([self isFirstResponder])
++    [self resignFirstResponder];
+ }
+ 
+ @end
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios.mm b/content/browser/renderer_host/render_widget_host_view_ios.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios.mm
+@@ -850,15 +850,14 @@
+     NSArray<UIView<UITextSelectionHandleView>*>* handleViews =
+         textSelectionDisplayInteraction.handleViews;
+ 
+-    CGFloat shrink = handleViews[0].subviews[0].frame.size.height / 20;
+-    shrink = std::max(std::min(shrink, CGFloat(1.0)), CGFloat(0.65));
+-    handleViews[0].subviews[1].layer.transform =
+-        CATransform3DMakeScale(shrink, shrink, 1);
+-
+-    shrink = handleViews[1].subviews[0].frame.size.height / 20;
+-    shrink = std::max(std::min(shrink, CGFloat(1.0)), CGFloat(0.65));
+-    handleViews[1].subviews[1].layer.transform =
+-        CATransform3DMakeScale(shrink, shrink, 1);
++    for (UIView* handle in handleViews) {
++      NSArray<UIView*>* parts = handle.subviews;
++      if (parts.count < 2)
++        continue;
++      CGFloat shrink = parts[0].frame.size.height / 20;
++      shrink = std::max(std::min(shrink, CGFloat(1.0)), CGFloat(0.65));
++      parts[1].layer.transform = CATransform3DMakeScale(shrink, shrink, 1);
++    }
+   } else {
+     [[ui_view_->view_ textInteraction] textSelectionDisplayInteraction]
+         .activated = NO;
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.h b/content/browser/renderer_host/render_widget_host_view_ios_uiview.h
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.h
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.h
+@@ -35,7 +35,7 @@
+ 
+ - (void)onUpdateTextInputState:(const ui::mojom::TextInputState&)state
+                     withBounds:(CGRect)bounds;
+-- (void)showKeyboard:(bool)has_text withBounds:(CGRect)bounds;
++- (void)showKeyboard:(bool)traitsChanged withBounds:(CGRect)bounds;
+ - (void)hideKeyboard;
+ - (CGFloat)keyboardHeight;
+ 

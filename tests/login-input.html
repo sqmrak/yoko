@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yoko keyboard focus test</title>
+<style>
+    body { font: 18px system-ui }
+    input { display: block; font: inherit; margin-bottom: 1em }
+</style>
+<p>Type one character in each field. Use test data only.</p>
+<label>Email <input type="email" autocomplete="off"></label>
+<label>Password <input type="password" autocomplete="off"></label>
+<output>Waiting for email</output>
+<script>
+const [email, password] = document.querySelectorAll("input");
+const statusText = document.querySelector("output");
+email.oninput = () => {
+    email.remove();
+    password.focus();
+    statusText.textContent = "Waiting for password";
+};
+password.oninput = () => {
+    password.select();
+    password.remove();
+    requestAnimationFrame(() => {
+        statusText.textContent = email.isConnected || password.isConnected ? "Failed" : "Both fields removed";
+    });
+};
+</script>
