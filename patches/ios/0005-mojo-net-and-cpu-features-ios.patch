@@ -27,18 +27,13 @@ diff --git a/net/base/apple/url_conversions.mm b/net/base/apple/url_conversions.
 diff --git a/net/base/platform_mime_util_apple.mm b/net/base/platform_mime_util_apple.mm
 --- a/net/base/platform_mime_util_apple.mm
 +++ b/net/base/platform_mime_util_apple.mm
-@@ -58,6 +58,14 @@
+@@ -58,6 +58,9 @@
  void PlatformMimeUtil::GetPlatformExtensionsForMimeType(
      std::string_view mime_type,
      std::unordered_set<base::FilePath::StringType>* extensions) const {
-+  // UTType and its tag class constants are iOS 14's. On an older system the
-+  // class is nil and the weak tag constants are null; reading one ends the
-+  // process when a file input's accept list or a download name is built.
-+  // The shared MIME table still names extensions in that case.
-+  if (@available(iOS 14, macOS 11, *)) {
-+  } else {
++  // iOS 13 has no UTType class or tag constants
++  if (![UTType respondsToSelector:@selector(typesWithTag:tagClass:conformingToType:)])
 +    return;
-+  }
    NSArray<UTType*>* types =
        [UTType typesWithTag:base::SysUTF8ToNSString(mime_type)
                    tagClass:UTTagClassMIMEType
