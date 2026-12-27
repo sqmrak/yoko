@@ -1,0 +1,111 @@
+diff --git a/third_party/blink/renderer/core/dom/range.cc b/third_party/blink/renderer/core/dom/range.cc
+--- a/third_party/blink/renderer/core/dom/range.cc
++++ b/third_party/blink/renderer/core/dom/range.cc
+@@ -1672,19 +1672,16 @@
+   return DOMRect::FromRectF(BoundingRect());
+ }
+ 
+-// TODO(editing-dev): We should make
+-// |Document::AdjustQuadsForScrollAndAbsoluteZoom()| as const function
+-// and takes |const LayoutObject&|.
+-static Vector<gfx::QuadF> ComputeTextQuads(const Document& owner_document,
+-                                           const LayoutText& layout_text,
+-                                           unsigned start_offset,
+-                                           unsigned end_offset) {
+-  Vector<gfx::QuadF> text_quads;
+-  layout_text.AbsoluteQuadsForRange(text_quads, start_offset, end_offset);
+-  const_cast<Document&>(owner_document)
+-      .AdjustQuadsForScrollAndAbsoluteZoom(
+-          text_quads, const_cast<LayoutText&>(layout_text));
+-  return text_quads;
++static void AppendTextQuads(Vector<gfx::QuadF>& quads,
++                            const Document& owner_document,
++                            const LayoutText& layout_text,
++                            unsigned start_offset,
++                            unsigned end_offset) {
++  const auto first = quads.size();
++  layout_text.AbsoluteQuadsForRange(quads, start_offset, end_offset);
++  // earlier fragments may have a different zoom and have already been adjusted
++  owner_document.AdjustQuadsForScrollAndAbsoluteZoom(
++      base::span(quads).subspan(first), layout_text);
+ }
+ 
+ // https://www.w3.org/TR/cssom-view-1/#dom-range-getclientrects
+@@ -1720,8 +1717,8 @@
+         continue;
+       Vector<gfx::QuadF> element_quads;
+       layout_object->AbsoluteQuads(element_quads);
+-      owner_document_->AdjustQuadsForScrollAndAbsoluteZoom(element_quads,
+-                                                           *layout_object);
++      owner_document_->AdjustQuadsForScrollAndAbsoluteZoom(
++          base::span(element_quads), *layout_object);
+ 
+       quads.append_range(element_quads);
+       continue;
+@@ -1743,8 +1740,8 @@
+                                     ? end_.Offset()
+                                     : std::numeric_limits<unsigned>::max();
+     if (!layout_text->IsTextFragment()) {
+-      quads.append_range(ComputeTextQuads(*owner_document_, *layout_text,
+-                                          start_offset, end_offset));
++      AppendTextQuads(quads, *owner_document_, *layout_text,
++                      start_offset, end_offset);
+       continue;
+     }
+ 
+@@ -1759,9 +1756,8 @@
+       const unsigned start_in_first_letter = start_offset;
+       const unsigned end_in_first_letter =
+           std::min(end_offset, first_letter_part.FragmentLength());
+-      quads.append_range(ComputeTextQuads(*owner_document_, first_letter_part,
+-                                          start_in_first_letter,
+-                                          end_in_first_letter));
++      AppendTextQuads(quads, *owner_document_, first_letter_part,
++                      start_in_first_letter, end_in_first_letter);
+     }
+     const auto& remaining_part = *To<LayoutTextFragment>(layout_text);
+     if (end_offset > remaining_part.Start()) {
+@@ -1773,9 +1769,8 @@
+       const unsigned end_in_remaining_part =
+           end_offset == UINT_MAX ? end_offset
+                                  : end_offset - remaining_part.Start();
+-      quads.append_range(ComputeTextQuads(*owner_document_, remaining_part,
+-                                          start_in_remaining_part,
+-                                          end_in_remaining_part));
++      AppendTextQuads(quads, *owner_document_, remaining_part,
++                      start_in_remaining_part, end_in_remaining_part);
+     }
+   }
+ }
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -8818,7 +8818,7 @@
+ }
+ 
+ void Document::AdjustQuadsForScrollAndAbsoluteZoom(
+-    Vector<gfx::QuadF>& quads,
++    base::span<gfx::QuadF> quads,
+     const LayoutObject& layout_object) const {
+   if (!View()) {
+     return;
+diff --git a/third_party/blink/renderer/core/dom/document.h b/third_party/blink/renderer/core/dom/document.h
+--- a/third_party/blink/renderer/core/dom/document.h
++++ b/third_party/blink/renderer/core/dom/document.h
+@@ -36,6 +36,7 @@
+ #include "base/check_op.h"
+ #include "base/containers/enum_set.h"
+ #include "base/containers/lru_cache.h"
++#include "base/containers/span.h"
+ #include "base/dcheck_is_on.h"
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/scoped_refptr.h"
+@@ -1672,7 +1673,7 @@
+                               const ElementRegistrationOptions*,
+                               ExceptionState&);
+ 
+-  void AdjustQuadsForScrollAndAbsoluteZoom(Vector<gfx::QuadF>&,
++  void AdjustQuadsForScrollAndAbsoluteZoom(base::span<gfx::QuadF>,
+                                            const LayoutObject&) const;
+   void AdjustRectForScrollAndAbsoluteZoom(gfx::RectF&,
+                                           const LayoutObject&) const;
