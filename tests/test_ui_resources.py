@@ -101,6 +101,20 @@ class Resources(unittest.TestCase):
         self.assertIn("preview:!package", source)
         self.assertIn("presentOpenInMenuFromRect:", source)
 
+    def test_transfer_controls(self):
+        source = (ROOT / "engine/yoko_ios/shell/yk_downloads.mm").read_text()
+        start = source.split("bool TakeStartNotice", 1)[1].split("}", 1)[0]
+        self.assertIn("Item::IN_PROGRESS", start)
+        self.assertIn("!item->GetTargetFilePath().empty()", start)
+        self.assertIn("!item->GetFullPath().empty()", start)
+        self.assertIn("announced_.insert(item).second", start)
+        self.assertEqual(source.count("announced_.erase(item)"), 2)
+        self.assertIn('YKText(@"Download started")', source)
+        self.assertIn("itemForKey:button.key", source)
+        self.assertIn("item->PercentComplete()", source)
+        self.assertIn("cell.transfer.key = nil", source)
+        self.assertIn("[self updateButton:cell key:key item:item]", source)
+
     def test_incremental_updates(self):
         shell = ROOT / "engine/yoko_ios/shell"
         downloads = (shell / "yk_downloads.mm").read_text()

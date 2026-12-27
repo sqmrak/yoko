@@ -181,7 +181,56 @@ NSString *DownloadDetail(Item *item) {
 
 @end
 
+@interface YKTransferButton : UIControl
+@property(nonatomic, copy) NSString *key;
+@property(nonatomic, retain) UIColor *ink;
+@property(nonatomic, assign) NSInteger percent;
+@end
+
+@implementation YKTransferButton
+
+- (void)dealloc {
+    [_key release];
+    [_ink release];
+    [super dealloc];
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.55 : 1;
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGPoint center = CGPointMake(22, 22);
+    UIBezierPath *track = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(5, 5, 34, 34)];
+    track.lineWidth = 2;
+    [[_ink colorWithAlphaComponent:0.22] setStroke];
+    [track stroke];
+    [_ink set];
+    if (_percent > 0) {
+        UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:center radius:17
+            startAngle:-M_PI_2 endAngle:-M_PI_2 + 2 * M_PI * _percent / 100 clockwise:YES];
+        arc.lineWidth = 2;
+        arc.lineCapStyle = kCGLineCapRound;
+        [arc stroke];
+    }
+    if (self.selected) {
+        UIBezierPath *play = [UIBezierPath bezierPath];
+        [play moveToPoint:CGPointMake(18, 15)];
+        [play addLineToPoint:CGPointMake(29, 22)];
+        [play addLineToPoint:CGPointMake(18, 29)];
+        [play closePath];
+        [play fill];
+    } else {
+        UIRectFill(CGRectMake(17, 16, 3, 12));
+        UIRectFill(CGRectMake(24, 16, 3, 12));
+    }
+}
+
+@end
+
 @interface YKDownloadCell : UITableViewCell
+@property(nonatomic, assign) YKTransferButton *transfer;
 @end
 
 @implementation YKDownloadCell
@@ -190,7 +239,11 @@ NSString *DownloadDetail(Item *item) {
     [super layoutSubviews];
     // iOS 7 can give the subtitle no space under a long filename
     // looking at you, final_final_REAL_final (7).zip
-    CGFloat left = CGRectGetMaxX(self.imageView.frame) + 12;
+    CGFloat y = floor(CGRectGetMidY(self.contentView.bounds));
+    _transfer.frame = CGRectMake(12, y - 22, 44, 44);
+    if (self.imageView.image)
+        self.imageView.frame = CGRectMake(22, y - 12, 24, 24);
+    CGFloat left = 68;
     CGFloat width = MAX(0, self.contentView.bounds.size.width - left - 12);
     self.textLabel.frame = CGRectMake(left, 8, width, 24);
     self.detailTextLabel.frame = CGRectMake(left, 33, width, 20);
@@ -349,7 +402,7 @@ NSString *DownloadDetail(Item *item) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.rowHeight = 62;
+    self.tableView.rowHeight = 64;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updated:)
         name:YKDownloadsChanged object:_downloads];
     [self readFiles];
@@ -405,6 +458,48 @@ NSString *DownloadDetail(Item *item) {
     });
 }
 
+- (void)toggleTransfer:(YKTransferButton *)button {
+    Item *item = [_downloads itemForKey:button.key];
+    if (!item)
+        return;
+    if (item->IsPaused())
+        item->Resume(true);
+    else
+        item->Pause();
+}
+
+- (void)updateButton:(YKDownloadCell *)cell key:(NSString *)key item:(Item *)item {
+    if (!cell)
+        return;
+    if (!item) {
+        cell.transfer.hidden = YES;
+        cell.transfer.key = nil;
+        return;
+    }
+    YKTransferButton *button = cell.transfer;
+    if (!button) {
+        button = [[[YKTransferButton alloc] initWithFrame:CGRectMake(0, 0, 44, 44)] autorelease];
+        button.backgroundColor = [UIColor clearColor];
+        button.isAccessibilityElement = YES;
+        button.accessibilityTraits = UIAccessibilityTraitButton;
+        [button addTarget:self action:@selector(toggleTransfer:) forControlEvents:UIControlEventTouchUpInside];
+        [cell.contentView addSubview:button];
+        cell.transfer = button;
+    }
+    button.hidden = NO;
+    NSInteger percent = item->PercentComplete();
+    if ([button.key isEqualToString:key] && button.selected == item->IsPaused() &&
+        button.percent == percent && button.ink == self.theme.accent)
+        return;
+    button.key = key;
+    button.ink = self.theme.accent;
+    button.selected = item->IsPaused();
+    button.percent = percent;
+    button.accessibilityLabel = button.selected ? YKText(@"Resume") : YKText(@"Pause");
+    button.accessibilityValue = percent < 0 ? nil : [NSString stringWithFormat:@"%ld%%", (long)percent];
+    [button setNeedsDisplay];
+}
+
 - (BOOL)updateActiveRow:(NSString *)key {
     // active transfers precede saved files, only a new guid changes the list
     for (NSUInteger i = 0; i < _rows.count; ++i) {
@@ -417,14 +512,15 @@ NSString *DownloadDetail(Item *item) {
         Item *item = [_downloads itemForKey:key];
         if (!item)
             break;
+        NSIndexPath *index = [NSIndexPath indexPathForRow:i inSection:0];
+        YKDownloadCell *cell = (YKDownloadCell *)[self.tableView cellForRowAtIndexPath:index];
+        [self updateButton:cell key:key item:item];
         NSString *detail = DownloadDetail(item);
         NSString *name = FileName(item);
         if ([detail isEqualToString:[row objectForKey:@"detail"]] &&
             [name isEqualToString:[row objectForKey:@"name"]])
             return YES;
         [_rows replaceObjectAtIndex:i withObject:@{@"key": key, @"name": name, @"detail": detail}];
-        NSIndexPath *index = [NSIndexPath indexPathForRow:i inSection:0];
-        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:index];
         cell.textLabel.text = name;
         cell.detailTextLabel.text = detail;
         return YES;
@@ -446,7 +542,7 @@ NSString *DownloadDetail(Item *item) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
-    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"download"];
+    YKDownloadCell *cell = (YKDownloadCell *)[table dequeueReusableCellWithIdentifier:@"download"];
     if (!cell)
         cell = [[[YKDownloadCell alloc] initWithStyle:UITableViewCellStyleSubtitle
             reuseIdentifier:@"download"] autorelease];
@@ -460,7 +556,9 @@ NSString *DownloadDetail(Item *item) {
     cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
     cell.detailTextLabel.textColor = theme.secondaryText;
     cell.detailTextLabel.text = [row objectForKey:@"detail"];
-    cell.imageView.image = YKIcon([row objectForKey:@"key"] ? @"download" : @"check", theme.accent);
+    NSString *key = [row objectForKey:@"key"];
+    cell.imageView.image = key ? nil : YKIcon(@"check", theme.accent);
+    [self updateButton:cell key:key item:key ? [_downloads itemForKey:key] : nullptr];
     return cell;
 }
 

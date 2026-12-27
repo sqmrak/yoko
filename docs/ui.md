@@ -37,7 +37,8 @@ screens. checked rows show the current per-site choice.
 
 ## downloads
 
-open downloads from the page menu. tap a transfer to pause, resume or stop it.
+open downloads from the page menu. tap the circle to pause or resume a transfer.
+the ring shows progress when the file size is known. tap the row to stop it.
 tap a saved file to preview it or open it in another app. swipe to delete a file.
 the badge counts active downloads. a banner shows the filename when a download starts.
 completion and failure use a banner in the
