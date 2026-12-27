@@ -70,3 +70,4 @@ e6166be7a5972a637bd385b57039261690029df0af6f6b2d6d239247f9b3baef  0067-match-ios
 fd5448885890848e53f2a3085cd0dfad7d6d1235df69a37fa104970c94cf57be  0070-recover-interrupted-v8-start.patch
 92997a151fde141c2c7b938654478bd5eeddc1009b5b8dbd8abbbd3258b4b8ff  0071-omit-iosurface-dawn-cache-without-dawn.patch
 af51cfe3d0c3d23a3e83f5a2cd47269afe45983ae897deecd02b4ac6d5b14ab4  0072-reuse-html-offset-layout.patch
+5ed366673120a7b6b101b607114cf28643e1cf830c39af376911e336c9dfa415  0073-batch-packed-skia-pixels.patch

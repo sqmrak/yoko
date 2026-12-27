@@ -1,0 +1,75 @@
+diff --git a/third_party/skia/src/core/SkConvertPixels.cpp b/third_party/skia/src/core/SkConvertPixels.cpp
+--- a/third_party/skia/src/core/SkConvertPixels.cpp
++++ b/third_party/skia/src/core/SkConvertPixels.cpp
+@@ -21,6 +21,7 @@
+ #include "src/core/SkRasterPipelineOpContexts.h"
+ #include "src/core/SkSwizzlePriv.h"
+ 
++#include <climits>
+ #include <cstdint>
+ #include <cstring>
+ #include <initializer_list>
+@@ -75,6 +76,14 @@
+         fn = SkOpts::RGBA_to_BGRA;
+     }
+ 
++    // contiguous rows share one vector loop and one scalar tail
++    const int64_t pixels = int64_t(dstInfo.width()) * dstInfo.height();
++    if (!steps.fFlags.unpremul && pixels > 0 && pixels <= INT_MAX / 4 &&
++        srcRB == srcInfo.minRowBytes() && dstRB == dstInfo.minRowBytes()) {
++        fn(static_cast<uint32_t*>(dstPixels), static_cast<const uint32_t*>(srcPixels),
++           static_cast<int>(pixels));
++        return true;
++    }
+     for (int y = 0; y < dstInfo.height(); y++) {
+         fn((uint32_t*)dstPixels, (const uint32_t*)srcPixels, dstInfo.width());
+         dstPixels = SkTAddOffset<void>(dstPixels, dstRB);
+@@ -271,6 +280,14 @@
+         return false;
+     }
+ 
++    if (srcInfo.colorType() == dstInfo.colorType() &&
++        srcInfo.alphaType() == dstInfo.alphaType() &&
++        srcInfo.colorSpace() == dstInfo.colorSpace()) {
++        SkRectMemcpy(dstPixels, dstRB, srcPixels, srcRB,
++                     dstInfo.minRowBytes(), dstInfo.height());
++        return true;
++    }
++
+     SkColorSpaceXformSteps steps{srcInfo.colorSpace(), srcInfo.alphaType(),
+                                  dstInfo.colorSpace(), dstInfo.alphaType()};
+ 
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -466,6 +466,8 @@
+ 
+   scoped_refptr<StaticBitmapImage> snapshot = GetImage();
+ 
++  const gfx::Rect snapshot_rect(snapshot ? snapshot->Size() : gfx::Size());
++
+   // Determine if the array should be zero initialized, or if it will be
+   // completely overwritten.
+   validate_and_create_params.zero_initialize = false;
+@@ -474,11 +476,8 @@
+     validate_and_create_params.zero_initialize = true;
+   } else if (snapshot) {
+     // Zero-initialize if some of the readback area is out of bounds.
+-    if (image_data_rect.x() < 0 || image_data_rect.y() < 0 ||
+-        image_data_rect.right() > snapshot->Size().width() ||
+-        image_data_rect.bottom() > snapshot->Size().height()) {
+-      validate_and_create_params.zero_initialize = true;
+-    }
++    validate_and_create_params.zero_initialize =
++        !snapshot_rect.Contains(image_data_rect);
+   } else {
+     // If there's no snapshot, the buffer will not be overwritten and hence must
+     // be zero-initialized.
+@@ -493,7 +492,6 @@
+ 
+   // Read pixels into |image_data|.
+   if (snapshot) {
+-    gfx::Rect snapshot_rect{snapshot->Size()};
+     if (!snapshot_rect.Intersects(image_data_rect)) {
+       // If the readback area is completely out of bounds just return a zero
+       // initialized buffer. No point in trying to perform out of bounds read.
