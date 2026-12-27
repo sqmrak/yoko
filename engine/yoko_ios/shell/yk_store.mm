@@ -13,6 +13,7 @@
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIDevice.h>
 
 @interface YKStore ()
 - (NSString *)siteKeyForHost:(NSString *)host;
@@ -111,6 +112,8 @@ NSString *StringFromC(const char *text) {
         @"YKDesktopByDefault": @NO,
         @"YKAdBlock": @YES,
         @"YKTheme": @(YKThemeLight),
+        @"YKClassic": @NO,
+        @"YKClassicTheme": @(YKThemeLight),
         @"YKHideToolbarOnScroll": @NO,
         @"YKHomePage": @"",
         @"YKPageZoom": @100,
@@ -204,15 +207,32 @@ NSString *StringFromC(const char *text) {
     [[NSUserDefaults standardUserDefaults] setBool:value forKey:@"YKAdBlock"];
 }
 
++ (BOOL)classicAvailable {
+    NSInteger major = [UIDevice currentDevice].systemVersion.integerValue;
+    return yk_classic_available(major);
+}
+
+- (BOOL)isClassic {
+    return [YKStore classicAvailable] && [[NSUserDefaults standardUserDefaults] boolForKey:@"YKClassic"];
+}
+
+- (void)setClassic:(BOOL)classic {
+    if (classic && ![YKStore classicAvailable])
+        return;
+    [[NSUserDefaults standardUserDefaults] setBool:classic forKey:@"YKClassic"];
+}
+
 - (YKThemeStyle)theme {
-    NSInteger value = [[NSUserDefaults standardUserDefaults] integerForKey:@"YKTheme"];
-    return value >= YKThemeLight && value <= YKThemeBlack ? (YKThemeStyle)value : YKThemeLight;
+    BOOL classic = self.isClassic;
+    NSInteger value = [[NSUserDefaults standardUserDefaults] integerForKey:classic ? @"YKClassicTheme" : @"YKTheme"];
+    return yk_theme_allowed(classic, value) ? (YKThemeStyle)value : YKThemeLight;
 }
 
 - (void)setTheme:(YKThemeStyle)value {
-    if (value < YKThemeLight || value > YKThemeBlack)
-        value = YKThemeLight;
-    [[NSUserDefaults standardUserDefaults] setInteger:value forKey:@"YKTheme"];
+    BOOL classic = self.isClassic;
+    if (!yk_theme_allowed(classic, value))
+        return;
+    [[NSUserDefaults standardUserDefaults] setInteger:value forKey:classic ? @"YKClassicTheme" : @"YKTheme"];
 }
 
 - (BOOL)hideToolbarOnScroll {

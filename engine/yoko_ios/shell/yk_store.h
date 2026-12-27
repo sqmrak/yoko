@@ -3,11 +3,7 @@
 
 #import <Foundation/Foundation.h>
 
-typedef enum {
-    YKThemeLight = 0,
-    YKThemeDark = 1,
-    YKThemeBlack = 2,
-} YKThemeStyle;
+#include "yoko_ios/shell/yk_appearance.h"
 
 /* a page of history, a bookmark or a closed tab */
 @interface YKPage : NSObject
@@ -21,6 +17,7 @@ typedef enum {
 @interface YKStore : NSObject
 
 + (YKStore *)shared;
++ (BOOL)classicAvailable;
 
 /* 0 when the database opened; the store still answers from memory */
 @property(nonatomic, readonly, assign) BOOL storageAvailable;
@@ -29,6 +26,7 @@ typedef enum {
 @property(nonatomic, assign) NSInteger searchEngine;
 @property(nonatomic, assign) BOOL desktopByDefault;
 @property(nonatomic, assign) BOOL adBlock;
+@property(nonatomic, assign, getter=isClassic) BOOL classic;
 @property(nonatomic, assign) YKThemeStyle theme;
 @property(nonatomic, assign) BOOL hideToolbarOnScroll;
 @property(nonatomic, copy) NSString *homePage;
