@@ -1291,6 +1291,7 @@ static double LaunchSpring(double seconds) {
     CGFloat _keyboardTop;
     CGFloat _lastScrollY;
     double _scrollTravel;
+    UIToolbar *_classicBar;
     UIView *_toolbarLine;
     UIPanGestureRecognizer *_edgeBack;
     UIPanGestureRecognizer *_edgeForward;
@@ -1565,7 +1566,7 @@ static double LaunchSpring(double seconds) {
     [_tabsButton addSubview:_tabCountLabel];
     [_tabCountLabel release];
 
-    _addressField = [[UITextField alloc] initWithFrame:CGRectZero];
+    _addressField = [[YKSearchField alloc] initWithFrame:CGRectZero];
     _addressField.borderStyle = UITextBorderStyleNone;
     _addressField.layer.cornerRadius = 20;
     _addressField.font = BodyFont(16);
@@ -1580,11 +1581,11 @@ static double LaunchSpring(double seconds) {
                       action:@selector(addressChanged)
             forControlEvents:UIControlEventEditingChanged];
     _addressIcon = IconButton(@"tune", _theme.secondaryText, self, @selector(siteInfo));
-    _addressIcon.frame = CGRectMake(0, 0, 40, 40);
+    _addressIcon.frame = CGRectMake(0, 0, 44, 40);
     _addressField.leftView = _addressIcon;
     _addressField.leftViewMode = UITextFieldViewModeAlways;
     _cancelButton = IconButton(@"close", _theme.secondaryText, self, @selector(cancelAddress));
-    _cancelButton.frame = CGRectMake(0, 0, 40, 40);
+    _cancelButton.frame = CGRectMake(0, 0, 44, 40);
     _addressField.rightView = _cancelButton;
     _addressField.rightViewMode = UITextFieldViewModeWhileEditing;
     [_toolbar addSubview:_addressField];
@@ -1640,7 +1641,7 @@ static double LaunchSpring(double seconds) {
     _forwardButton.enabled = _selected.canGoForward;
     _bookmarkButton.enabled = !_selected.ntp && _selected.url.length;
     BOOL saved = _bookmarkButton.enabled && [self isBookmarked];
-    [_bookmarkButton setImage:YKIcon(saved ? @"star-filled" : @"star", saved ? _theme.accent : _theme.text)
+    [_bookmarkButton setImage:[_theme icon:saved ? @"star-filled" : @"star" color:saved ? _theme.accent : _theme.text]
                      forState:UIControlStateNormal];
 
     NSArray *items = _stripTabs.subviews;
@@ -1665,6 +1666,7 @@ static double LaunchSpring(double seconds) {
             active = item;
             reveal = !item.selected || item.tab != tab;
         }
+        item.layer.cornerRadius = _theme.isClassic ? 5 : 12;
         item.tab = tab;
         item.selected = selected;
         item.backgroundColor = selected ? _theme.surfaceHigh : [UIColor clearColor];
@@ -1672,7 +1674,7 @@ static double LaunchSpring(double seconds) {
         UIColor *ink = selected ? _theme.text : _theme.secondaryText;
         [item setTitleColor:ink forState:UIControlStateNormal];
         [item setTitle:[tab displayTitle] forState:UIControlStateNormal];
-        [item.close setImage:YKIcon(@"close", ink) forState:UIControlStateNormal];
+        [item.close setImage:[_theme icon:@"close" color:ink] forState:UIControlStateNormal];
         item.close.accessibilityLabel = YKText(@"Close");
         item.close.accessibilityHint = item.currentTitle;
     }
@@ -1698,7 +1700,7 @@ static double LaunchSpring(double seconds) {
 - (void)updateHomeToolbar {
     if (!_compactSearch)
         return;
-    BOOL home = !_wide && _selected.ntp && !_editing && !_fullscreen;
+    BOOL home = yk_home_buttons(_theme.isClassic, _wide, _selected.ntp, _editing) && !_fullscreen;
     CGFloat t = home ? yk_search_progress(_home.contentOffset.y, CGRectGetMinY(_home.search.frame)) : 0;
     if (YKReducedMotion())
         t = t >= 0.5 ? 1 : 0;
@@ -1708,7 +1710,7 @@ static double LaunchSpring(double seconds) {
     _compactSearch.alpha = t;
     CGFloat inset = (1 - t) * 12;
     CGFloat width = _toolbar.bounds.size.width - 2 * inset;
-    _compactSearch.frame = CGRectMake(inset, 6 + (1 - t) * 24, width, 42);
+    _compactSearch.frame = CGRectMake(inset, (_theme.isClassic ? 1 : 6) + (1 - t) * 24, width, 42);
     _compactPlus.frame = CGRectMake(0, 0, 44, 42);
     _compactAI.frame = CGRectMake(width - 44, 0, 44, 42);
 }
@@ -1724,8 +1726,10 @@ static double LaunchSpring(double seconds) {
     CGFloat rightInset = _fullscreen ? 0 : safe.right;
     CGFloat toolbarWidth = bounds.size.width - leftInset - rightInset;
     _wide = yk_wide_toolbar(_strip != nil, toolbarWidth);
-    _strip.hidden = _stripPlus.hidden = !_wide || _fullscreen;
-    if (_wide && !_fullscreen) {
+    BOOL home = yk_home_buttons(_theme.isClassic, _wide, _selected.ntp, _editing);
+    BOOL round = home && _theme.isClassic;
+    _strip.hidden = _stripPlus.hidden = !_wide || _fullscreen || round;
+    if (_wide && !_fullscreen && !round) {
         _toolbarHidden = NO;
         _strip.frame = CGRectMake(leftInset, topInset, toolbarWidth - 56, 44);
         _stripPlus.frame = CGRectMake(leftInset + toolbarWidth - 56, topInset, 48, 44);
@@ -1736,9 +1740,11 @@ static double LaunchSpring(double seconds) {
     BOOL editing = _editing;
 
     _toolbar.hidden = _fullscreen;
-    CGFloat toolbarY = hidden ? -kToolbarHeight : topInset;
-    _toolbar.frame = CGRectMake(leftInset, toolbarY, toolbarWidth, kToolbarHeight);
-    _toolbarLine.frame = CGRectMake(-leftInset, kToolbarHeight - 0.5, bounds.size.width, 0.5);
+    CGFloat barHeight = _theme.isClassic ? 44 : kToolbarHeight;
+    CGFloat toolbarY = hidden ? -barHeight : topInset;
+    _toolbar.frame = CGRectMake(leftInset, toolbarY, toolbarWidth, barHeight);
+    _classicBar.frame = _toolbar.bounds;
+    _toolbarLine.frame = CGRectMake(-leftInset, barHeight - 0.5, bounds.size.width, 0.5);
 
     CGFloat contentTop;
     CGFloat contentBottom;
@@ -1746,7 +1752,7 @@ static double LaunchSpring(double seconds) {
         contentTop = 0;
         contentBottom = bounds.size.height;
     } else {
-        contentTop = hidden ? topInset : toolbarY + kToolbarHeight;
+        contentTop = hidden ? topInset : toolbarY + barHeight;
         contentBottom = bounds.size.height - bottomInset;
     }
     CGRect viewport = CGRectMake(leftInset, contentTop,
@@ -1761,7 +1767,13 @@ static double LaunchSpring(double seconds) {
     CGFloat width = _toolbar.bounds.size.width;
     CGFloat height = _toolbar.bounds.size.height;
     CGFloat buttonY = (height - 44) / 2;
-    CGFloat slot = yk_toolbar_slot(width);
+    _classicBar.hidden = !_theme.isClassic || round;
+    _toolbar.backgroundColor = round ? _theme.pageBackground : _theme.background;
+    UIImage *key = round ? _theme.roundKey : nil;
+    [_homeButton setBackgroundImage:key forState:UIControlStateNormal];
+    [_tabsButton setBackgroundImage:key forState:UIControlStateNormal];
+    [_menuButton setBackgroundImage:key forState:UIControlStateNormal];
+    CGFloat slot = round ? 44 : yk_toolbar_slot(width);
     _homeButton.frame = CGRectMake(4, buttonY, slot, 44);
     _menuButton.frame = CGRectMake(width - 4 - slot, buttonY, slot, 44);
     _tabsButton.frame = CGRectMake(width - 4 - 2 * slot, buttonY, slot, 44);
@@ -1771,18 +1783,19 @@ static double LaunchSpring(double seconds) {
     _bookmarkButton.frame = _newTabButton.frame;
     CGFloat fieldX = editing ? 8 : CGRectGetMaxX(_wide ? _forwardButton.frame : _homeButton.frame);
     CGFloat fieldRight = editing ? width - 8 : CGRectGetMinX(_newTabButton.frame);
-    _addressField.frame = CGRectMake(fieldX, (height - 40) / 2,
-                                     MAX(40, fieldRight - fieldX), 40);
+    CGFloat fieldHeight = _theme.isClassic ? 34 : 40;
+    _addressField.frame = CGRectMake(fieldX, (height - fieldHeight) / 2,
+                                     MAX(40, fieldRight - fieldX), fieldHeight);
     BOOL hideTools = editing || _fullscreen;
-    BOOL home = !_wide && _selected.ntp && !editing;
-    _homeButton.hidden = hideTools || _wide;
-    _backButton.hidden = _forwardButton.hidden = _bookmarkButton.hidden = hideTools || !_wide;
+    _homeButton.hidden = hideTools || (_wide && !round);
+    _backButton.hidden = _forwardButton.hidden = _bookmarkButton.hidden = hideTools || !_wide || round;
     _addressField.hidden = home;
     _newTabButton.hidden = hideTools || home || _wide;
     _toolbarLine.hidden = home || editing;
     _tabsButton.hidden = hideTools;
     _menuButton.hidden = hideTools;
-    _tabCountLabel.frame = CGRectMake((slot - 20) / 2, 12, 20, 20);
+    _tabCountLabel.frame = _theme.isClassic ? CGRectMake(slot / 2 - 6, 15, 17, 17)
+                                           : CGRectMake((slot - 20) / 2, 12, 20, 20);
     [self updateHomeToolbar];
 
     _suggestionBackdrop.hidden = !editing;
@@ -1838,31 +1851,52 @@ static double LaunchSpring(double seconds) {
         return;
     [_theme release];
     _theme = [[YKTheme themeWithoutHistory:_selected.withoutHistory] retain];
+    if ([_window respondsToSelector:@selector(setOverrideUserInterfaceStyle:)]) {
+        if (@available(iOS 13, *))
+            _window.overrideUserInterfaceStyle = _theme.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    }
     _window.backgroundColor = _theme.background;
     _content.backgroundColor = _theme.background;
-    _toolbar.backgroundColor = _theme.background;
-    _compactSearch.backgroundColor = _theme.surfaceHigh;
-    [_compactSearch setTitleColor:_theme.secondaryText forState:UIControlStateNormal];
-    [_compactPlus setImage:YKIcon(@"plus", _theme.text) forState:UIControlStateNormal];
-    [_compactAI setImage:YKIcon(@"ai", _theme.text) forState:UIControlStateNormal];
-    [_backButton setImage:YKIcon(@"back", _theme.text) forState:UIControlStateNormal];
-    [_forwardButton setImage:YKIcon(@"forward", _theme.text) forState:UIControlStateNormal];
-    [_stripPlus setImage:YKIcon(@"plus", _theme.text) forState:UIControlStateNormal];
-    [_homeButton setImage:YKIcon(@"home", _theme.text) forState:UIControlStateNormal];
+    if (_theme.isClassic && !_classicBar) {
+        _classicBar = [[[UIToolbar alloc] initWithFrame:_toolbar.bounds] autorelease];
+        _classicBar.userInteractionEnabled = NO;
+        [_toolbar insertSubview:_classicBar atIndex:0];
+    }
+    if (_theme.isClassic) {
+        _classicBar.barStyle = _theme.isDark ? UIBarStyleBlack : UIBarStyleDefault;
+        [_classicBar setBackgroundImage:_theme.barImage
+                     forToolbarPosition:UIToolbarPositionAny barMetrics:UIBarMetricsDefault];
+    }
+    [_theme styleSearchButton:_compactSearch radius:21];
+    UIColor *fieldInk = _theme.isClassic && !_theme.isDark ? _theme.secondaryText : _theme.text;
+    [_compactPlus setImage:[_theme icon:@"plus" color:fieldInk] forState:UIControlStateNormal];
+    [_compactAI setImage:YKIcon(@"ai", fieldInk) forState:UIControlStateNormal];
+    [_backButton setImage:[_theme icon:@"back" color:_theme.text] forState:UIControlStateNormal];
+    [_forwardButton setImage:[_theme icon:@"forward" color:_theme.text] forState:UIControlStateNormal];
+    [_stripPlus setImage:[_theme icon:@"plus" color:_theme.text] forState:UIControlStateNormal];
+    [_homeButton setImage:[_theme icon:@"home" color:_theme.text] forState:UIControlStateNormal];
     [self applyStatusBar];
     _toolbarLine.backgroundColor = _theme.divider;
     self.view.backgroundColor = _theme.background;
-    _addressField.backgroundColor = _theme.surfaceHigh;
-    _addressField.textColor = _theme.text;
-    if ([_addressField respondsToSelector:@selector(setTintColor:)])
-        _addressField.tintColor = _theme.accent;
-    [_newTabButton setImage:YKIcon(@"plus", _theme.text) forState:UIControlStateNormal];
-    [_menuButton setImage:YKIcon(@"menu", _theme.text) forState:UIControlStateNormal];
-    [_cancelButton setImage:YKIcon(@"close", _theme.secondaryText) forState:UIControlStateNormal];
+    [_theme styleSearchField:_addressField radius:20];
+    // the classic plus spans 18 points, the house spans 16 at 1x and 14 at 2x
+    CGFloat plusScale = _theme.isClassic ? ([_homeButton currentImage].scale > 1 ? 14.0 : 16.0) / 18 : 1;
+    _newTabButton.imageView.transform = CGAffineTransformMakeScale(plusScale, plusScale);
+    [_newTabButton setImage:[_theme icon:@"plus" color:fieldInk] forState:UIControlStateNormal];
+    [_menuButton setImage:[_theme icon:@"menu" color:_theme.text] forState:UIControlStateNormal];
+    // the modern close path spans 14 points and the plus spans 16
+    _cancelButton.imageView.transform = _theme.isClassic ? CGAffineTransformIdentity
+                                                         : CGAffineTransformMakeScale(16.0 / 14, 16.0 / 14);
+    [_cancelButton setImage:[_theme icon:@"close" color:_theme.isClassic ? fieldInk : _theme.secondaryText] forState:UIControlStateNormal];
+    [_tabsButton setImage:_theme.isClassic ? [_theme icon:@"tabs" color:_theme.text] : nil
+                  forState:UIControlStateNormal];
+    _tabCountLabel.layer.borderWidth = _theme.isClassic ? 0 : 2;
     _tabCountLabel.backgroundColor = [UIColor clearColor];
     _tabCountLabel.layer.borderColor = _theme.text.CGColor;
-    _tabCountLabel.textColor = _theme.text;
+    _tabCountLabel.textColor = _theme.isDark ? [UIColor whiteColor] : _theme.text;
     _progressLine.backgroundColor = _theme.accent;
+    _notice.layer.cornerRadius = _theme.isClassic ? 6 : 14;
+    _suggestions.layer.cornerRadius = _theme.isClassic ? 5 : 16;
     _notice.backgroundColor = _theme.surfaceHigh;
     _notice.textColor = _theme.text;
     [_home applyTheme:_theme];
@@ -1887,15 +1921,13 @@ static double LaunchSpring(double seconds) {
         return;
     _findBar.backgroundColor = _theme.surface;
     _findBar.layer.borderColor = _theme.divider.CGColor;
-    _findField.textColor = _theme.text;
-    _findField.backgroundColor = _theme.surfaceHigh;
-    if ([_findField respondsToSelector:@selector(setTintColor:)])
-        _findField.tintColor = _theme.accent;
+    _findBar.layer.cornerRadius = _theme.isClassic ? 8 : 22;
+    [_theme styleField:_findField radius:15];
     _findLabel.textColor = _theme.secondaryText;
     [_findPrevious setImage:YKIcon(@"arrow-up", _theme.text) forState:UIControlStateNormal];
     [_findNext setImage:YKIcon(@"arrow-down", _theme.text) forState:UIControlStateNormal];
     UIButton *close = [_findBar viewWithTag:7];
-    [close setImage:YKIcon(@"close", _theme.text) forState:UIControlStateNormal];
+    [close setImage:[_theme icon:@"close" color:_theme.text] forState:UIControlStateNormal];
 }
 
 - (void)applyStatusBar {
@@ -2118,7 +2150,7 @@ static double LaunchSpring(double seconds) {
     [self updateTabCount];
     [self updateAddress];
     YKTab *tab = _selected;
-    if (_addressField.hidden != (!_wide && tab.ntp && !_editing) || (tab.ntp && _toolbar.frame.origin.y < 0))
+    if (_addressField.hidden != yk_home_buttons(_theme.isClassic, _wide, tab.ntp, _editing) || (tab.ntp && _toolbar.frame.origin.y < 0))
         [self layoutInterface];
     [self updateProgress];
 }
@@ -2154,9 +2186,11 @@ static double LaunchSpring(double seconds) {
     _addressIcon.userInteractionEnabled = _editing || !tab.ntp;
     _addressIcon.isAccessibilityElement = _addressIcon.userInteractionEnabled;
     _addressIcon.accessibilityLabel = _editing ? YKText(@"New tab") : YKText(@"Site information");
-    _addressField.layer.cornerRadius = _editing ? 15 : 20;
+    _addressField.layer.cornerRadius = _theme.isClassic ? 0 : (_editing ? 15 : 20);
     _addressField.rightViewMode = _editing ? UITextFieldViewModeAlways : UITextFieldViewModeWhileEditing;
-    [_addressIcon setImage:YKIcon(_editing ? @"plus" : (tab.ntp ? @"search" : @"tune"), _theme.secondaryText)
+    NSString *icon = _editing ? @"plus" : (tab.ntp ? @"search" : @"tune");
+    UIImage *glyph = [_theme icon:icon color:_theme.isClassic && _theme.isDark ? _theme.text : _theme.secondaryText];
+    [_addressIcon setImage:glyph
                   forState:UIControlStateNormal];
     _addressField.accessibilityLabel = YKText(@"Address and search bar");
 }
@@ -3515,7 +3549,7 @@ static double LaunchSpring(double seconds) {
             ? ((UINavigationController *)controller).topViewController : controller;
         BOOL custom = [root isKindOfClass:[YKScreenController class]] && ((YKScreenController *)root).settingsMotion;
         // a transition on the window also snapshots the rotated page behind the sheet
-        if (custom && controller.modalPresentationStyle == UIModalPresentationFormSheet) {
+        if (_theme.isClassic || controller.modalPresentationStyle == UIModalPresentationFormSheet) {
             [self presentViewController:controller animated:!YKReducedMotion() completion:nil];
             return;
         }
