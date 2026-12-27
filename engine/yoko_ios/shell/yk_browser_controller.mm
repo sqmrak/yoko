@@ -4,6 +4,10 @@
 #import "yoko_ios/shell/yk_update.h"
 
 #include "yoko_ios/core/yk_address.h"
+#include "yoko_ios/core/yk_performance.h"
+#if defined(__arm64__)
+#include "partition_alloc/partition_address_space.h"
+#endif
 #include "yoko_ios/shell/yk_ad_block.h"
 #include "yoko_ios/shell/yk_browser_parts.h"
 #include "yoko_ios/shell/yk_error_page.h"
@@ -283,6 +287,17 @@ public:
     void DidFinishNavigation(content::NavigationHandle *handle) override {
         if (!handle->IsInPrimaryMainFrame())
             return;
+        // the startup probe can succeed before V8 falls back to the interpreter
+        static bool logged = false;
+        if (!logged && handle->HasCommitted()) {
+            unsigned jit = yoko::jit_state.load(std::memory_order_relaxed);
+            if (jit) {
+                logged = true;
+                const char *mode = getenv("YOKO_JIT_MODE");
+                LOG(WARNING) << "yoko: V8 JIT " << (jit == 2 ? "on" : "off")
+                             << ", startup mode " << (mode ? mode : "unknown");
+            }
+        }
         if (tab_.withoutHistory && handle->HasCommitted() && !handle->IsErrorPage())
             [browser_ signInCommit:handle->GetURL() tab:tab_];
         if (!tab_.withoutHistory && handle->HasCommitted() &&
@@ -1232,6 +1247,11 @@ static double LaunchSpring(double seconds) {
     _update = [[YKUpdate alloc] init];
     _tabs = [[NSMutableArray alloc] init];
     _theme = [[YKTheme themeWithoutHistory:NO] retain];
+#if defined(__arm64__)
+    LOG(WARNING) << "yoko: PartitionAlloc "
+                 << (partition_alloc::internal::PartitionAddressSpace::CorePoolSize() >> 20)
+                 << " MiB per pool";
+#endif
     _previousRunInterrupted = [[YKStore shared] lastRunEndedAtStart];
     [[YKStore shared] beginRun];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),

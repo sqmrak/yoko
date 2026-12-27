@@ -5,6 +5,9 @@
 open developer settings for the overlay and logs. enabling the overlay
 also requests informational logging on the next launch. record the OS,
 architecture, package variant, JIT state and hardware graphics setting.
+on arm64 the startup log gives the size of each PartitionAlloc pool.
+the first committed main frame after V8 initializes logs the running JIT
+state and the startup mode.
 
 the [data directory](data.md) holds `yoko.log`, `yoko.previous.log`,
 `yoko.previous-2.log` and `yoko.previous-3.log`. after one restart the
