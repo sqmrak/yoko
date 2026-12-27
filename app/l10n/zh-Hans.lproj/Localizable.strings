@@ -148,6 +148,7 @@
 "All sites" = "所有网站";
 "Downloads" = "下载内容";
 "Downloaded" = "已下载";
+"Download started" = "已开始下载";
 "Download failed" = "下载失败";
 "Pause" = "暂停";
 "Resume" = "继续";

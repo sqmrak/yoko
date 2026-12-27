@@ -39,7 +39,8 @@ screens. checked rows show the current per-site choice.
 
 open downloads from the page menu. tap a transfer to pause, resume or stop it.
 tap a saved file to preview it or open it in another app. swipe to delete a file.
-the badge counts active downloads. completion and failure use a banner in the
+the badge counts active downloads. a banner shows the filename when a download starts.
+completion and failure use a banner in the
 foreground and a local notification in the background.
 
 ## lists and settings

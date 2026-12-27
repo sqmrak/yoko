@@ -58,6 +58,7 @@ public:
         for (auto *item : active_)
             item->RemoveObserver(this);
         active_.clear();
+        announced_.clear();
         manager_ = nullptr;
     }
 
@@ -98,6 +99,7 @@ public:
         if (item->GetState() != Item::IN_PROGRESS) {
             item->RemoveObserver(this);
             active_.erase(item);
+            announced_.erase(item);
         }
         [owner_ changed:item];
     }
@@ -105,7 +107,14 @@ public:
     void OnDownloadDestroyed(Item *item) override {
         item->RemoveObserver(this);
         active_.erase(item);
+        announced_.erase(item);
         [owner_ changed:nullptr];
+    }
+
+    bool TakeStartNotice(Item *item) {
+        return item && item->GetState() == Item::IN_PROGRESS && !item->IsPaused() &&
+               !item->GetTargetFilePath().empty() && !item->GetFullPath().empty() &&
+               !item->IsDangerous() && !item->IsInsecure() && announced_.insert(item).second;
     }
 
     const std::set<Item *>& active() const { return active_; }
@@ -114,6 +123,7 @@ private:
     content::DownloadManager *manager_;
     YKDownloads *owner_;
     std::set<Item *> active_;
+    std::set<Item *> announced_;
     uint32_t next_id_ = Item::kInvalidId + 1;
 };
 
@@ -270,6 +280,9 @@ NSString *DownloadDetail(Item *item) {
         _line.frame = frame;
     }
     _line.hidden = count == 0;
+    if (app.applicationState != UIApplicationStateBackground && _delegate->TakeStartNotice(item)) {
+        [_browser showNotice:[NSString stringWithFormat:@"%@: %@", YKText(@"Download started"), FileName(item)]];
+    }
     BOOL done = item && item->GetState() == Item::COMPLETE;
     if (done || (item && item->GetState() == Item::INTERRUPTED)) {
         NSString *message = [NSString stringWithFormat:@"%@: %@", done ? YKText(@"Downloaded") :

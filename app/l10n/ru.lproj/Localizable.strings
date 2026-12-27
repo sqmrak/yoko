@@ -148,6 +148,7 @@
 "All sites" = "Все сайты";
 "Downloads" = "Загрузки";
 "Downloaded" = "Загружено";
+"Download started" = "Загрузка началась";
 "Download failed" = "Не загружено";
 "Pause" = "Пауза";
 "Resume" = "Продолжить";
