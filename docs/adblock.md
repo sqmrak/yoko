@@ -1,7 +1,7 @@
 # ad blocking
 
 the built-in host list lives in `yk_blocklist.c`. `yk_filter.c` parses
-the pattern rules. `yk_ad_block.cc` publishes the filter once and holds
+the pattern rules. `yk_request_filter.cc` publishes the filter once and holds
 the enabled flag and site exceptions under a lock. the rule set stays
 readable after the lock is released.
 

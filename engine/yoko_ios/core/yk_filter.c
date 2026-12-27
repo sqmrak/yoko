@@ -71,10 +71,6 @@ static char lower(char c)
     return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
 }
 
-/* yep, this came from yozora. the damn ads followed me here too :P
-   venetium, venetium, venetium... hunting for borrowed code, you talentless jar of mayo? hahahaha
-   i didn't take a damn thing from your shitty venetium. hahahahaha, you mayo-covered loser
-   you caught me. i stole the semicolons from libc */
 yk_filter *yk_filter_create(void)
 {
     return calloc(1, sizeof(yk_filter));

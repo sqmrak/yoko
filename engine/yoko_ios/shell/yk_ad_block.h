@@ -26,8 +26,8 @@ public:
     AdBlock &operator=(const AdBlock &) = delete;
 
     void Load();
-    void SetEnabled(bool enabled);
-    void SetAllowedSites(std::set<std::string> sites);
+    static void CheckSubframe(content::NavigationThrottleRegistry &registry);
+    void ApplySettings(bool enabled, std::set<std::string> allowed);
     bool BlocksOn(const GURL &page);
     bool Blocks(const GURL &request, const GURL &page, yk_filter_type type);
     int blocked_count() const;
@@ -42,7 +42,6 @@ private:
 };
 
 void CreateAdBlockAgent(content::RenderFrame *render_frame);
-void AddAdBlockThrottle(content::NavigationThrottleRegistry &registry);
 
 }  // namespace yoko
 

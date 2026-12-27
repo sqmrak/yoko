@@ -122,7 +122,7 @@ group("engine") {
 # shell asks for is found there.
 source_set("shell") {
   sources = [
-    "shell/yk_ad_block.cc",
+    "shell/yk_request_filter.cc",
     "shell/yk_ad_block.h",
     "shell/yk_app_icon.h",
     "shell/yk_app_icon.m",

@@ -119,14 +119,11 @@ void AdBlock::Load() {
         LOG(ERROR) << "yoko: ad block: rule set could not be built";
 }
 
-void AdBlock::SetEnabled(bool enabled) {
+void AdBlock::ApplySettings(bool enabled, std::set<std::string> allowed) {
+    // a request must see the exceptions for the same settings as the switch
     base::AutoLock hold(state_->lock);
+    state_->allowed.swap(allowed);
     state_->enabled = enabled;
-}
-
-void AdBlock::SetAllowedSites(std::set<std::string> sites) {
-    base::AutoLock hold(state_->lock);
-    state_->allowed = std::move(sites);
 }
 
 bool AdBlock::BlocksOn(const GURL &page) {
@@ -253,15 +250,15 @@ public:
         : content::RenderFrameObserver(frame) {}
 
     void DidCreateNewDocument() override {
-        blink::WebLocalFrame *frame = render_frame()->GetWebFrame();
-        blink::WebDocumentLoader *loader = frame->GetDocumentLoader();
-        if (!loader)
+        auto *frame = render_frame()->GetWebFrame();
+        if (!frame || !frame->Top())
             return;
-        url::Origin top = frame->Top()->GetSecurityOrigin();
-        GURL top_url(top.GetURL());
-        if (!AdBlock::Get()->BlocksOn(top_url))
+        const url::Origin origin = frame->Top()->GetSecurityOrigin();
+        const GURL site = origin.GetURL();
+        if (!AdBlock::Get()->BlocksOn(site))
             return;
-        loader->SetSubresourceFilter(new DocumentFilter(top_url));
+        if (auto *loader = frame->GetDocumentLoader())
+            loader->SetSubresourceFilter(new DocumentFilter(site));
     }
 
     void OnDestruct() override { delete this; }
@@ -277,19 +274,17 @@ public:
 
 private:
     ThrottleCheckResult Check() {
-        content::NavigationHandle *handle = navigation_handle();
-        content::RenderFrameHost *parent = handle->GetParentFrame();
-        if (!parent)
+        auto &request = *navigation_handle();
+        auto *parent = request.GetParentFrame();
+        auto *main = parent ? parent->GetMainFrame() : nullptr;
+        if (!main)
             return PROCEED;
-        content::RenderFrameHost *top = parent->GetMainFrame();
-        if (!top)
+
+        auto *filter = AdBlock::Get();
+        const GURL &site = main->GetLastCommittedURL();
+        if (!filter->Blocks(request.GetURL(), site, YK_FILTER_SUBDOCUMENT))
             return PROCEED;
-        if (!AdBlock::Get()->Blocks(handle->GetURL(),
-                                    top->GetLastCommittedURL(),
-                                    YK_FILTER_SUBDOCUMENT))
-            return PROCEED;
-        AdBlock::Get()->CountBlocked();
-        LOG(INFO) << "yoko: ad block: blocked frame " << handle->GetURL().spec();
+        filter->CountBlocked();
         return BLOCK_REQUEST_AND_COLLAPSE;
     }
 };
@@ -301,7 +296,7 @@ void CreateAdBlockAgent(content::RenderFrame *render_frame) {
         new DocumentAgent(render_frame);
 }
 
-void AddAdBlockThrottle(content::NavigationThrottleRegistry &registry) {
+void AdBlock::CheckSubframe(content::NavigationThrottleRegistry &registry) {
     if (registry.GetNavigationHandle().IsInMainFrame())
         return;
     registry.AddThrottle(std::make_unique<AdThrottle>(registry));
