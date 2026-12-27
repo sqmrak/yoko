@@ -1,0 +1,38 @@
+diff --git a/third_party/blink/renderer/core/html/html_slot_element.cc b/third_party/blink/renderer/core/html/html_slot_element.cc
+--- a/third_party/blink/renderer/core/html/html_slot_element.cc
++++ b/third_party/blink/renderer/core/html/html_slot_element.cc
+@@ -674,6 +674,7 @@
+   // easily.  Like, Vec<T> greedy_suboptimal_lcs(Vec<T> old, Vec<T> new)
+ 
+   HeapHashMap<Member<Node>, wtf_size_t> old_index_map;
++  old_index_map.ReserveCapacityForSize(old_assigned_nodes.size());
+   for (wtf_size_t i = 0; i < old_assigned_nodes.size(); ++i) {
+     old_index_map.insert(old_assigned_nodes[i], i);
+   }
+@@ -691,10 +692,11 @@
+       ++j;
+       continue;
+     }
+-    if (old_index_map.Contains(new_node)) {
+-      wtf_size_t old_index = old_index_map.at(new_node);
++    if (auto found = old_index_map.find(new_node);
++        found != old_index_map.end()) {
++      wtf_size_t old_index = found->value;
+       if (old_index > i) {
+-        i = old_index_map.at(new_node) + 1;
++        i = old_index + 1;
+         ++j;
+         continue;
+       }
+@@ -720,8 +722,9 @@
+       --j;
+       continue;
+     }
+-    if (old_index_map.Contains(new_node)) {
+-      wtf_size_t old_index = old_index_map.at(new_node);
++    if (auto found = old_index_map.find(new_node);
++        found != old_index_map.end()) {
++      wtf_size_t old_index = found->value;
+       if (old_index < i - 1) {
+         i = old_index;
+         --j;
