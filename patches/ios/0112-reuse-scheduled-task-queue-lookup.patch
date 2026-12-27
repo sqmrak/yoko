@@ -1,0 +1,15 @@
+diff --git a/third_party/blink/renderer/core/scheduler/dom_scheduler.cc b/third_party/blink/renderer/core/scheduler/dom_scheduler.cc
+--- a/third_party/blink/renderer/core/scheduler/dom_scheduler.cc
++++ b/third_party/blink/renderer/core/scheduler/dom_scheduler.cc
+@@ -321,8 +321,9 @@
+         queue_type == WebSchedulingQueueType::kTaskQueue
+             ? signal_to_task_queue_map_
+             : signal_to_continuation_queue_map_;
+-    if (queue_map.Contains(task_signal)) {
+-      return queue_map.at(task_signal);
++    if (auto found = queue_map.find(task_signal);
++        found != queue_map.end()) {
++      return found->value;
+     }
+     // We haven't seen this task signal before, so create a task queue for it.
+     auto* dom_task_queue =

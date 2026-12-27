@@ -109,3 +109,4 @@ b7bbd0662a269448c81dba006c8322827d2791b22ea5894a05b1fa2eb7686ffe  0108-reuse-scr
 84206e620353b9bc490fda923d6612b439025f6095b214dbefa00d59a56dd7cb  0109-reuse-slot-reorder-lookup.patch
 68c427a3136ed6a069c093844cb52ee5ca45f90a8b8defdd499f4d69adabedb7  0110-reuse-reading-flow-lookup.patch
 c72d8126006ca2e64f11ff7a40b5752ae194f337bf8157976480d89d2b763988  0111-reuse-pointer-capture-lookup.patch
+076a3d09a4adf3818ec76d024657140f6f5f05b674fee7321f72e51f711ccbd1  0112-reuse-scheduled-task-queue-lookup.patch
