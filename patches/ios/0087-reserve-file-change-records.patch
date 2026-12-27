@@ -1,0 +1,11 @@
+diff --git a/third_party/blink/renderer/modules/file_system_access/file_system_observer.cc b/third_party/blink/renderer/modules/file_system_access/file_system_observer.cc
+--- a/third_party/blink/renderer/modules/file_system_access/file_system_observer.cc
++++ b/third_party/blink/renderer/modules/file_system_access/file_system_observer.cc
+@@ -250,6 +250,7 @@
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+   HeapVector<Member<FileSystemChangeRecord>> records;
++  records.reserve(mojo_changes.size());
+   for (auto& mojo_change : mojo_changes) {
+     records.push_back(ToChangeRecord(mojo_change, execution_context_));
+   }
