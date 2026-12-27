@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import shutil
 from pathlib import Path
 import subprocess
@@ -16,10 +17,29 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "engine"))
 import build
+import installer
 import prepare
 import order
 import fetch
 import pgo
+
+
+class Installer(unittest.TestCase):
+    def test_sandbox_jit(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "Info.plist"
+            path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.sqmrak.yoko"}))
+            filza = installer.configure_sandbox("filza", path)
+            self.assertTrue(plistlib.loads(path.read_bytes())["YKInterpreterBuild"])
+            self.assertNotIn("dynamic-codesigning", filza)
+            trollstore = installer.configure_sandbox("trollstore", path)
+            self.assertNotIn("YKInterpreterBuild", plistlib.loads(path.read_bytes()))
+            self.assertTrue(trollstore.pop("dynamic-codesigning"))
+            self.assertTrue(trollstore.pop("com.apple.developer.kernel.extended-virtual-addressing"))
+            self.assertEqual(trollstore, filza)
+            self.assertEqual(filza["keychain-access-groups"], ["com.sqmrak.yoko"])
+            with self.assertRaises(ValueError):
+                installer.configure_sandbox("unknown", path)
 
 
 class CompilerRuntime(unittest.TestCase):

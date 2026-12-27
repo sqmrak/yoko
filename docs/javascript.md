@@ -33,5 +33,5 @@ depends on the code the page runs and the tiers built for that slice.
 
 `tests/test_jit_start.cc` covers the marker lifecycle. keep an interrupted
 launch, a clean launch and a disabled launch separate. check the
-[interpreter packages](packages.md) too. their plist decision takes
+[Filza package](packages.md) too. its plist decision takes
 precedence over a saved preference.

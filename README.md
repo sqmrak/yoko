@@ -18,11 +18,11 @@ draws the browser around it.
 | `yoko-arm64-ipa` | ipa | arm64 |
 | `ipa` | universal ipa | armv7 and arm64 |
 | `ipa-filza` | interpreter ipa | armv7 and arm64 |
-| `ipa-trollstore` | interpreter ipa | arm64 |
+| `ipa-trollstore` | ipa | arm64 |
 
-the regular builds probe executable memory at startup. the two interpreter
-builds always run without JIT. see [packages](docs/packages.md) for signing,
-installation paths and the checks before packaging.
+all builds except Filza probe executable memory at startup unless JIT is
+disabled. Filza always uses the interpreter. see [packages](docs/packages.md)
+for signing, installation paths and the checks before packaging.
 
 ## browsing
 

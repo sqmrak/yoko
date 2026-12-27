@@ -10,6 +10,24 @@ import sys
 import tempfile
 
 
+def configure_sandbox(variant, plist):
+    info = plistlib.loads(plist.read_bytes())
+    rights = {
+        "com.apple.developer.web-browser": True,
+        "keychain-access-groups": [info["CFBundleIdentifier"]],
+    }
+    if variant == "filza":
+        info["YKInterpreterBuild"] = True
+    elif variant == "trollstore":
+        info.pop("YKInterpreterBuild", None)
+        rights["dynamic-codesigning"] = True
+        rights["com.apple.developer.kernel.extended-virtual-addressing"] = True
+    else:
+        raise ValueError(variant)
+    plist.write_bytes(plistlib.dumps(info))
+    return rights
+
+
 def package(variant, root, output, lipo, signer):
     universal = variant in ("filza", "universal")
     sandboxed = variant in ("filza", "trollstore")
@@ -35,15 +53,8 @@ def package(variant, root, output, lipo, signer):
         executable.chmod(0o755)
         rights = Path("app/entitlements.plist")
         if sandboxed:
-            plist = bundle / "Info.plist"
-            info = plistlib.loads(plist.read_bytes())
-            info["YKInterpreterBuild"] = True
-            plist.write_bytes(plistlib.dumps(info))
             rights = stage / "entitlements.plist"
-            rights.write_bytes(plistlib.dumps({
-                "com.apple.developer.web-browser": True,
-                "keychain-access-groups": [info["CFBundleIdentifier"]],
-            }))
+            rights.write_bytes(plistlib.dumps(configure_sandbox(variant, bundle / "Info.plist")))
         subprocess.run([signer, "-S" + str(rights), executable], check=True)
         for arch in (("armv7", "arm64") if universal else ("arm64",)):
             binary = executable

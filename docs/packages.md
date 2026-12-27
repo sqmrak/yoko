@@ -24,9 +24,10 @@ and any external V8 snapshot before joining the executables. different
 engine data stops the build.
 
 the universal and Filza targets use both slices. TrollStore uses arm64.
-Filza and TrollStore set `YKInterpreterBuild` and sign with the browser
-entitlement and the app keychain group. the installer signs after joining
-and reads the entitlements back for each slice.
+both request the browser entitlement and the app keychain group.
+Filza sets `YKInterpreterBuild`. TrollStore requests `dynamic-codesigning`
+and extended virtual addressing. JIT still requires a successful probe.
+the installer signs after joining and reads the entitlements back for each slice.
 
 ## inspect a build
 

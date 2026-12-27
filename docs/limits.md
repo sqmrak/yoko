@@ -48,7 +48,7 @@ these are the bounds and the gaps of this tree. the numbers are in the owning he
 - the armv7 package targets iOS 5.0 to 10.x. iOS 11 and later do not run 32-bit binaries
 - the arm64 package targets iOS 7.0 and later. the patches for the software and GL paths have
   not been tested on every system in that range
-- the regular packages request executable memory. the two interpreter packages
-  disable JIT. see [packages](packages.md) for signing and bundle paths
+- all packages except Filza request executable memory. Filza disables JIT.
+  see [packages](packages.md) for signing and bundle paths
 - the compatibility layer forwards to the system implementation when one exists. the fallbacks
   are documented at the functions that need them

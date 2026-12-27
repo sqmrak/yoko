@@ -645,7 +645,7 @@ platforms and iOS builds with a matching deployment target keep the flag.
 
 ### 0037-use-small-partition-pools-for-yoko
 
-Yoko runs without extended virtual addressing. On arm64, PartitionAlloc
+on arm64, PartitionAlloc
 tries two adjacent 1 GiB pools before main. If iOS refuses the mapping,
 it retries with 512 MiB and then 256 MiB per pool.
 The armv7 allocator does not use this reservation.
