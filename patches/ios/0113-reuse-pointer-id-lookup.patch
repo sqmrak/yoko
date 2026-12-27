@@ -1,0 +1,27 @@
+diff --git a/third_party/blink/renderer/core/events/pointer_event_factory.cc b/third_party/blink/renderer/core/events/pointer_event_factory.cc
+--- a/third_party/blink/renderer/core/events/pointer_event_factory.cc
++++ b/third_party/blink/renderer/core/events/pointer_event_factory.cc
+@@ -577,8 +577,9 @@
+     return kMouseId;
+   }
+ 
+-  if (pointer_incoming_id_mapping_.Contains(p)) {
+-    PointerId mapped_id = pointer_incoming_id_mapping_.at(p);
++  if (auto found = pointer_incoming_id_mapping_.find(p);
++      found != pointer_incoming_id_mapping_.end()) {
++    PointerId mapped_id = found->value;
+     PointerAttributes* attributes = pointer_id_to_attributes_.at(mapped_id);
+     CHECK(attributes->incoming_id == p);
+     attributes->is_active_buttons = is_active_buttons;
+@@ -691,8 +692,9 @@
+     return PointerEventFactory::kMouseId;
+   }
+   IncomingId incoming_id(properties.pointer_type, properties.id);
+-  if (pointer_incoming_id_mapping_.Contains(incoming_id)) {
+-    return pointer_incoming_id_mapping_.at(incoming_id);
++  if (auto found = pointer_incoming_id_mapping_.find(incoming_id);
++      found != pointer_incoming_id_mapping_.end()) {
++    return found->value;
+   }
+   return kInvalidId;
+ }
