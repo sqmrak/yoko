@@ -130,3 +130,4 @@ f67375e75a24c5573a99caf6dc11c1655097c334fa93334922a2580ca4d176be  0132-streamlin
 235309e23e9790264198064ba59f5c0f567dea655ba8e877c0c37d5c71d135d2  0133-resolve-zoom-once-per-range-fragment.patch
 caee6404be678171df8ac07ff85b6b1fbec9185d135ba58fbae0fe833251348f  0134-build-client-rect-list-without-intermediate-vector.patch
 ae5b27c1b97f1107aadd5913cb775dfbf14c9fbbd2a6feabe12f19a885b6c7e7  0135-compact-software-render-passes-once.patch
+66d867daa1c6ecea9890850a131b68b334562eaa783e122eacdc29d2572d2f29  0136-handle-unavailable-software-readback.patch

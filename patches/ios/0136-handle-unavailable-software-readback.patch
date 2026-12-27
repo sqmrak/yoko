@@ -1,0 +1,62 @@
+diff --git a/components/viz/service/display/software_renderer.cc b/components/viz/service/display/software_renderer.cc
+--- a/components/viz/service/display/software_renderer.cc
++++ b/components/viz/service/display/software_renderer.cc
+@@ -635,6 +635,11 @@
+ void SoftwareRenderer::CopyDrawnRenderPass(
+     const copy_output::RenderPassGeometry& geometry,
+     std::unique_ptr<CopyOutputRequest> request) {
++  // BeginPaint may fail under memory pressure. an unanswered request
++  // delivers an empty result when the request is destroyed
++  if (!current_canvas_ || geometry.result_selection.IsEmpty())
++    return;
++
+   sk_sp<SkColorSpace> color_space = CurrentRenderPassSkColorSpace();
+   DCHECK(color_space);
+ 
+@@ -646,16 +651,15 @@
+     SkPixmap render_pass_output;
+     if (!current_canvas_->peekPixels(&render_pass_output))
+       return;
+-    {
+-      render_pass_output =
+-          SkPixmap(render_pass_output.info()
+-                       .makeWH(geometry.sampling_bounds.width(),
+-                               geometry.sampling_bounds.height())
+-                       .makeColorSpace(std::move(color_space)),
+-                   render_pass_output.addr(geometry.sampling_bounds.x(),
+-                                           geometry.sampling_bounds.y()),
+-                   render_pass_output.rowBytes());
+-    }
++    const SkIRect bounds = gfx::RectToSkIRect(geometry.sampling_bounds);
++    if (!render_pass_output.bounds().contains(bounds))
++      return;
++    render_pass_output = SkPixmap(
++        render_pass_output.info()
++            .makeWH(bounds.width(), bounds.height())
++            .makeColorSpace(std::move(color_space)),
++        render_pass_output.addr(bounds.x(), bounds.y()),
++        render_pass_output.rowBytes());
+ 
+     // Execute the scaling: For downscaling, use the RESIZE_BETTER strategy
+     // (appropriate for thumbnailing); and, for upscaling, use the RESIZE_BEST
+@@ -674,6 +678,8 @@
+         SkIRect{geometry.result_selection.x(), geometry.result_selection.y(),
+                 geometry.result_selection.right(),
+                 geometry.result_selection.bottom()});
++    if (bitmap.drawsNothing())
++      return;
+   } else /* if (!request->is_scaled()) */ {
+     SkImageInfo info = SkImageInfo::MakeN32Premul(
+         geometry.result_selection.width(), geometry.result_selection.height(),
+@@ -725,7 +731,10 @@
+         read_access->pixmap().info(), read_access->pixmap().writable_addr(),
+         read_access->pixmap().rowBytes(), nullptr);
+ 
+-    CHECK(surface);
++    if (!surface) {
++      DLOG(ERROR) << "BlitRequest: cannot wrap shared image pixels";
++      return;
++    }
+ 
+     if (blit_request.letterboxing_behavior() ==
+         LetterboxingBehavior::kLetterbox) {
