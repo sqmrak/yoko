@@ -1,0 +1,25 @@
+diff --git a/cc/trees/draw_property_utils.cc b/cc/trees/draw_property_utils.cc
+--- a/cc/trees/draw_property_utils.cc
++++ b/cc/trees/draw_property_utils.cc
+@@ -1324,7 +1324,7 @@
+     RenderSurfaceList* render_surface_list,
+     int max_texture_size,
+     const std::map<viz::ViewTransitionElementResourceId,
+-                   ViewTransitionContentLayerImpl*>
++                   ViewTransitionContentLayerImpl*>&
+         view_transition_content_layers,
+     std::vector<std::pair<viz::ViewTransitionElementResourceId, gfx::RectF>>&
+         view_transition_content_rects) {
+@@ -1374,9 +1374,9 @@
+     view_transition_content_rects.emplace_back(
+         view_transition_id, gfx::RectF(unscaled_output_rect));
+ 
+-    if (view_transition_content_layers.contains(view_transition_id)) {
+-      view_transition_content_layers.at(view_transition_id)
+-          ->SetOriginatingSurfaceContentRect(unscaled_output_rect);
++    auto layer = view_transition_content_layers.find(view_transition_id);
++    if (layer != view_transition_content_layers.end()) {
++      layer->second->SetOriginatingSurfaceContentRect(unscaled_output_rect);
+     }
+   }
+ }
