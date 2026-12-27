@@ -1,0 +1,72 @@
+diff --git a/third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h b/third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h
+--- a/third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h
++++ b/third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h
+@@ -97,31 +97,26 @@
+                       AdjustFloat(size.height(), style)};
+   }
+ 
+-  inline static void AdjustQuadMaybeExcludingCSSZoom(
++  static float GeometryZoom(const LayoutObject& layout_object) {
++    if (layout_object.GetDocument().StandardizedBrowserZoomEnabled())
++      return layout_object.GetFrame()->LayoutZoomFactor();
++    return layout_object.StyleRef().EffectiveZoom();
++  }
++
++  static void AdjustQuadMaybeExcludingCSSZoom(
+       gfx::QuadF& quad,
+       const LayoutObject& layout_object) {
+-    float zoom;
+-    if (layout_object.GetDocument().StandardizedBrowserZoomEnabled()) {
+-      zoom = layout_object.GetFrame()->LayoutZoomFactor();
+-    } else {
+-      zoom = layout_object.StyleRef().EffectiveZoom();
+-    }
++    const float zoom = GeometryZoom(layout_object);
+     if (zoom != 1)
+-      quad.Scale(1 / zoom, 1 / zoom);
++      quad.Scale(1 / zoom);
+   }
+-  inline static void AdjustRectMaybeExcludingCSSZoom(
++
++  static void AdjustRectMaybeExcludingCSSZoom(
+       gfx::RectF& rect,
+       const LayoutObject& layout_object) {
+-    float zoom;
+-    if (layout_object.GetDocument().StandardizedBrowserZoomEnabled()) {
+-      zoom = layout_object.GetFrame()->LayoutZoomFactor();
+-    } else {
+-      zoom = layout_object.StyleRef().EffectiveZoom();
+-    }
+-
+-    if (zoom != 1) {
+-      rect.Scale(1 / zoom, 1 / zoom);
+-    }
++    const float zoom = GeometryZoom(layout_object);
++    if (zoom != 1)
++      rect.Scale(1 / zoom);
+   }
+ 
+   inline static float AdjustScroll(float scroll_offset, float zoom_factor) {
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -8820,12 +8820,14 @@
+ void Document::AdjustQuadsForScrollAndAbsoluteZoom(
+     base::span<gfx::QuadF> quads,
+     const LayoutObject& layout_object) const {
+-  if (!View()) {
+-    return;
+-  }
+-
++  if (!View() || quads.empty())
++    return;
++  const float zoom = AdjustForAbsoluteZoom::GeometryZoom(layout_object);
++  if (zoom == 1)
++    return;
++  const float scale = 1 / zoom;
+   for (auto& quad : quads)
+-    AdjustForAbsoluteZoom::AdjustQuadMaybeExcludingCSSZoom(quad, layout_object);
++    quad.Scale(scale);
+ }
+ 
+ void Document::AdjustRectForScrollAndAbsoluteZoom(
