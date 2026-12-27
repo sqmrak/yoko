@@ -3210,6 +3210,7 @@ static double LaunchSpring(double seconds) {
         launch.alpha = 0;
     } completion:^(BOOL finished) {
         launch.hidden = YES;
+        [self applyStatusBar];
     }];
     if ([_pendingOpenURL length] && !_pendingNewTab) {
         GURL url(SysNSStringToUTF8(_pendingOpenURL));
@@ -3257,6 +3258,7 @@ static double LaunchSpring(double seconds) {
 }
 
 - (void)didBecomeActive {
+    [self applyStatusBar];
     if (!_backgrounded)
         return;
     _backgrounded = NO;

@@ -28,6 +28,19 @@ UIEdgeInsets YKSafeInsets(UIView *view) {
 
 @implementation YKNavigationController
 
+// iOS 6 form sheets otherwise keep the keyboard when search resigns focus
+- (BOOL)disablesAutomaticKeyboardDismissal {
+    return NO;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return [self.topViewController supportedInterfaceOrientations];
+}
+
+- (UIViewController *)childViewControllerForStatusBarStyle {
+    return self.topViewController;
+}
+
 - (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation {
     return [self.topViewController shouldAutorotateToInterfaceOrientation:orientation];
 }
@@ -45,6 +58,10 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
 @implementation YKScreenController {
     UIButton *_back;
     UILabel *_heading;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return [self.browser supportedInterfaceOrientations];
 }
 
 // iOS 5 asks the presented controller separately and defaults to portrait
@@ -90,6 +107,10 @@ UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme) {
     _heading.frame = CGRectMake(x + 56, y, MAX(0, area.size.width - 88 - action), 44);
     _actionButton.frame = CGRectMake(CGRectGetMaxX(area) - 12 - action, y + 2, action, 40);
     _content.frame = CGRectMake(area.origin.x, y + 50, area.size.width, MAX(0, area.size.height - 56));
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return [self.browser preferredStatusBarStyle];
 }
 
 - (YKTheme *)theme {

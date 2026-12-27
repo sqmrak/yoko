@@ -207,6 +207,17 @@ class Resources(unittest.TestCase):
         self.assertRegex(style, r"if \(@available\(iOS 13, \*\)\)\s+return UIStatusBarStyleDarkContent;")
         self.assertTrue(style.rstrip().endswith("return UIStatusBarStyleDefault;"))
 
+        screens = (ROOT / "engine/yoko_ios/shell/yk_ui_internal.mm").read_text()
+        self.assertIn("childViewControllerForStatusBarStyle", screens)
+        self.assertIn("return [self.browser preferredStatusBarStyle]", screens)
+
+    def test_home_navigation(self):
+        source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
+        self.assertIn("tab.fromNtp && _theme.isDark", source)
+        self.assertIn("DidFirstVisuallyNonEmptyPaint() override { RevealPage(); }", source)
+        self.assertRegex(source, r"DidStopLoading\(\) override \{[^}]*RevealPage\(\)")
+        self.assertRegex(source, r"!\[_addressField becomeFirstResponder\]\)\s+\[self endAddressEditing\]")
+
     def test_address_keyboard(self):
         source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
         self.assertIn("_addressField.keyboardType = UIKeyboardTypeDefault;", source)
@@ -224,6 +235,9 @@ class Resources(unittest.TestCase):
                           info["UISupportedInterfaceOrientations~ipad"])
         self.assertIn("[self.topViewController shouldAutorotateToInterfaceOrientation:", screens)
         self.assertIn("[self.browser shouldAutorotateToInterfaceOrientation:", screens)
+        self.assertIn("return [self.browser supportedInterfaceOrientations]", screens)
+        self.assertIn("return [self.topViewController supportedInterfaceOrientations]", screens)
+        self.assertIn("disablesAutomaticKeyboardDismissal", screens)
         for source, method in ((screens, "dismissViewControllerAnimated:"),
                                (browser, "presentViewController:controller animated:")):
             sheet = source.split("== UIModalPresentationFormSheet) {", 1)[1].split("}", 1)[0]
