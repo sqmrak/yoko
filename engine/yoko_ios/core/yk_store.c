@@ -116,6 +116,7 @@ void yk_tabs_free(yk_tabs *tabs) {
     for (index = 0; index < tabs->count; ++index) {
         free(tabs->items[index].url);
         free(tabs->items[index].title);
+        free(tabs->items[index].preview);
     }
     free(tabs->items);
     tabs->items = NULL;
@@ -905,6 +906,9 @@ yk_status yk_store_tabs_save(yk_store *store, const yk_tab *tabs,
     if (count && !tabs)
         return YK_ERR_INVALID;
     for (size_t index = 0; index < count; ++index) {
+        if (tabs[index].preview_size > YK_STORE_PREVIEW_MAX ||
+            (tabs[index].preview_size && !tabs[index].preview))
+            return YK_ERR_INVALID;
         if (tabs[index].group_id > YK_STORE_TAB_LIMIT || !tabs[index].url || strlen(tabs[index].url) >= YK_STORE_URL_MAX)
             return YK_ERR_INVALID;
     }
@@ -915,7 +919,8 @@ yk_status yk_store_tabs_save(yk_store *store, const yk_tab *tabs,
         pthread_mutex_unlock(&store->lock);
         return status;
     }
-    status = yk_execute(store->db, "DELETE FROM tabs; DELETE FROM meta WHERE name GLOB 'tabs.group.*'");
+    status = yk_execute(store->db, "DELETE FROM tabs; DELETE FROM meta WHERE name GLOB 'tabs.group.*' "
+                                    "OR name GLOB 'tabs.preview.*'");
     if (status != YK_OK) {
         yk_execute(store->db, "ROLLBACK");
         pthread_mutex_unlock(&store->lock);
@@ -942,6 +947,21 @@ yk_status yk_store_tabs_save(yk_store *store, const yk_tab *tabs,
                 sqlite3_bind_int64(statement, 1, (sqlite3_int64)index);
                 sqlite3_bind_int64(statement, 2, tabs[index].group_id);
                 status = yk_step_done(statement);
+            }
+        }
+        if (status == YK_OK && tabs[index].preview_size && tabs[index].url[0]) {
+            statement = yk_statement(store->db,
+                "INSERT INTO meta(name, value) VALUES('tabs.preview.' || ?, ?)", &status);
+            if (statement) {
+                sqlite3_bind_int64(statement, 1, (sqlite3_int64)index);
+                int code = sqlite3_bind_blob(statement, 2, tabs[index].preview,
+                                             (int)tabs[index].preview_size, SQLITE_STATIC);
+                if (code == SQLITE_OK)
+                    status = yk_step_done(statement);
+                else {
+                    sqlite3_finalize(statement);
+                    status = yk_error_code(code);
+                }
             }
         }
         if (status != YK_OK) {
@@ -1003,6 +1023,18 @@ static yk_status yk_tab_read(sqlite3_stmt *statement, yk_tab *tab) {
         yk_copy_utf8(title_copy, YK_STORE_TITLE_MAX,
                      (const char *)title, (size_t)title_bytes);
     }
+    int bytes = sqlite3_column_bytes(statement, 3);
+    if (url_bytes && bytes > 0 && bytes <= YK_STORE_PREVIEW_MAX &&
+        sqlite3_column_type(statement, 3) == SQLITE_BLOB) {
+        const void *preview = sqlite3_column_blob(statement, 3);
+        if (!preview || !(tab->preview = malloc((size_t)bytes))) {
+            free(url_copy);
+            free(title_copy);
+            return YK_ERR_NOMEM;
+        }
+        memcpy(tab->preview, preview, (size_t)bytes);
+        tab->preview_size = (size_t)bytes;
+    }
     tab->url = url_copy;
     tab->title = title_copy;
     return YK_OK;
@@ -1019,8 +1051,9 @@ yk_status yk_store_tabs_load(yk_store *store, yk_tabs *out) {
     if (pthread_mutex_lock(&store->lock) != 0)
         return YK_ERR_BUSY;
     statement = yk_statement(store->db,
-        "SELECT url, title, meta.value FROM tabs LEFT JOIN meta "
-        "ON meta.name = ('tabs.group.' || tabs.position) ORDER BY position ASC LIMIT ?", &status);
+        "SELECT url, title, meta.value, preview.value FROM tabs LEFT JOIN meta "
+        "ON meta.name = ('tabs.group.' || tabs.position) LEFT JOIN meta AS preview "
+        "ON preview.name = ('tabs.preview.' || tabs.position) ORDER BY position ASC LIMIT ?", &status);
     if (statement) {
         sqlite3_bind_int64(statement, 1, YK_STORE_TAB_LIMIT + 1);
         int code;
@@ -1039,6 +1072,7 @@ yk_status yk_store_tabs_load(yk_store *store, yk_tabs *out) {
             if (!grown) {
                 free(tab.url);
                 free(tab.title);
+                free(tab.preview);
                 status = YK_ERR_NOMEM;
                 break;
             }

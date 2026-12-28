@@ -20,7 +20,9 @@ regular page can put it in Recent tabs. reopening it starts a new navigation.
 
 a preview request belongs to the tab that asked for it. navigation or a
 memory warning can invalidate the request before the image comes back.
-the grid can still show the card without an image. previews live in memory.
+regular tabs save a JPEG of up to 64 KiB with their address. opening the grid
+restores up to 12 images without loading the pages. anonymous previews stay
+in memory. clearing history or cache removes the saved previews.
 
 under [address pressure](memory.md) the controller can discard background
 pages. a return to such a tab can load the address again. form contents,

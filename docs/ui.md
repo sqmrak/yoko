@@ -20,7 +20,7 @@ the start page shows saved sites and frequent hosts in a horizontal strip.
 hold a shortcut to hide it or drag it to reorder the strip. the plus opens a dialog for the site address and an optional name.
 scrolling moves search into the top bar. AI Mode opens Google Search with udm=50.
 site icons come from the page's own host through Chromium. the memory cache
-holds up to 64 icons. tab previews stay in memory and are dropped on a memory warning.
+holds up to 64 icons. a memory warning drops decoded [tab previews](tabs.md).
 
 anonymous tabs share Chromium cookies and site data with regular tabs. Yoko
 skips history writes, Recent tabs and session restore for anonymous tabs.

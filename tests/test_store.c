@@ -138,8 +138,8 @@ static void test_lists(void) {
     yk_pages_free(&pages);
 
     yk_tab input[2] = {
-        {"https://one.example/", "One", 0},
-        {"", "New tab", 1}
+        {"https://one.example/", "One", 0, NULL, 0},
+        {"", "New tab", 1, NULL, 0}
     };
     expect_ok(yk_store_tabs_save(store, input, 2, 1), "save tabs");
     expect_ok(yk_store_tabs_load(store, &tabs), "load tabs");
@@ -207,9 +207,14 @@ static void test_disk(void) {
     add_history(store, "https://persist.example/", "Persist", 42);
     expect_ok(yk_store_history_add(store, "https://persist.example/", "", 43),
               "second visit");
-    yk_tab entry = {"https://persist.example/", "Persist", 3};
+    unsigned char preview[] = {0xff, 0xd8, 0, 0xff, 0xd9};
+    yk_tab entry = {"https://persist.example/", "Persist", 3, preview, sizeof(preview)};
     yk_tabs tabs = {0};
     expect_ok(yk_store_tabs_save(store, &entry, 1, 0), "save group");
+    entry.preview_size = YK_STORE_PREVIEW_MAX + 1;
+    expect(yk_store_tabs_save(store, &entry, 1, 0) == YK_ERR_INVALID, "reject oversized preview");
+    entry.preview_size = 0;
+    entry.preview = NULL;
     entry.group_id = YK_STORE_TAB_LIMIT + 1;
     expect(yk_store_tabs_save(store, &entry, 1, 0) == YK_ERR_INVALID, "reject invalid group");
     expect_ok(yk_store_close(store), "close disk store");
@@ -223,11 +228,14 @@ static void test_disk(void) {
     expect(!found, "removed bookmark is absent");
     expect_ok(yk_store_tabs_load(store, &tabs), "reload group");
     expect(tabs.count == 1 && tabs.items[0].group_id == 3, "group survives failed save");
+    expect(tabs.items[0].preview_size == sizeof(preview) &&
+           !memcmp(tabs.items[0].preview, preview, sizeof(preview)), "preview survives reopen");
     yk_tabs_free(&tabs);
     entry.group_id = 0;
     expect_ok(yk_store_tabs_save(store, &entry, 1, 0), "ungroup");
     expect_ok(yk_store_tabs_load(store, &tabs), "read ungrouped tab");
     expect(tabs.count == 1 && tabs.items[0].group_id == 0, "group cleared");
+    expect(!tabs.items[0].preview && !tabs.items[0].preview_size, "old preview removed");
     yk_tabs_free(&tabs);
     expect_ok(yk_store_history_list(store, 0, 10, &pages), "read persisted history");
     expect(pages.count == 1 && pages.items[0].visits == 2, "history persisted");

@@ -29,7 +29,7 @@ these are the bounds and the gaps of this tree. the numbers are in the owning he
 - no service-worker disable switch. Chromium's service workers are part of the engine
 - the interface has four translations: English, Russian, Japanese and Simplified Chinese. the
   settings row also offers the system language. pages still use the system language list
-- tab previews live in memory. a card can lose its preview under address pressure
+- regular tabs can save a 64 KiB preview each. up to 12 decoded previews stay in memory
 - the ad blocker filters network requests. its rule engine can parse hiding selectors, but the
   document filter installs no style sheet, so cosmetic rules do not hide elements. the built-in
   lists are a host list and a small pattern set; the browser does not download EasyList or

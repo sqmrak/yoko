@@ -80,8 +80,7 @@
 - (NSArray *)closedTabs;
 
 - (BOOL)saveTabs:(NSArray *)tabs selected:(NSInteger)selected;
-- (NSArray *)savedTabs;
-- (NSInteger)savedSelectedTab;
+- (NSArray *)savedTabsWithSelection:(NSInteger *)selected;
 
 - (BOOL)lastRunEndedAtStart;
 - (void)beginRun;

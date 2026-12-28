@@ -4,6 +4,7 @@
 #import "yoko_ios/shell/yk_update.h"
 
 #include "yoko_ios/core/yk_address.h"
+#include "yoko_ios/core/yk_store.h"
 #include "yoko_ios/core/yk_performance.h"
 #if defined(__arm64__)
 #include "partition_alloc/partition_address_space.h"
@@ -155,6 +156,8 @@ UIButton *IconButton(NSString *name, UIColor *color, id target, SEL action) {
     return button;
 }
 
+constexpr NSUInteger kPreviewLimit = 12;
+
 UIFont *BoldFont(CGFloat size) { return [UIFont boldSystemFontOfSize:size]; }
 UIFont *BodyFont(CGFloat size) { return [UIFont systemFontOfSize:size]; }
 
@@ -162,6 +165,7 @@ UIFont *BodyFont(CGFloat size) { return [UIFont systemFontOfSize:size]; }
 
 @interface YKTab ()
 @property(nonatomic, assign) NSUInteger previewRequest;
+@property(nonatomic, retain) NSData *previewData;
 - (void)startObserving;
 - (void)stopObserving;
 - (void)detachShell;
@@ -434,6 +438,7 @@ private:
 
 - (void)dealloc {
     [_preview release];
+    [_previewData release];
     delete _observer;
     [_url release];
     [_title release];
@@ -2114,8 +2119,12 @@ static BOOL useHostWindow;
     if (!urlChanged && !titleChanged && tab.canGoBack == back && tab.canGoForward == forward &&
         tab.loading == loading && tab.fullscreen == fullscreen && tab.secure == secure)
         return NO;
-    if (urlChanged)
+    if (urlChanged) {
+        tab.previewData = nil;
+        tab.preview = nil;
+        tab.previewRequest = 0;
         tab.url = url;
+    }
     if (titleChanged)
         tab.title = name;
     tab.canGoBack = back;
@@ -2318,6 +2327,7 @@ static BOOL useHostWindow;
         [self closePageOf:_selected];
     _selected.previewRequest = 0;
     _selected.preview = nil;
+    _selected.previewData = nil;
     _selected.ntp = YES;
     _selected.fromNtp = NO;
     _selected.url = @"";
@@ -2377,7 +2387,13 @@ static BOOL useHostWindow;
         tab.fromNtp = YES;
         tab.ntp = NO;
     }
-    tab.url = SysUTF8ToNSString(url.spec());
+    NSString *address = SysUTF8ToNSString(url.spec());
+    if (![tab.url isEqualToString:address]) {
+        tab.previewData = nil;
+        tab.preview = nil;
+        tab.previewRequest = 0;
+    }
+    tab.url = address;
     tab.title = @"";
     tab.loading = YES;
     tab.progress = 0;
@@ -3247,6 +3263,7 @@ static BOOL useHostWindow;
         }
         [entries addObject:@{
             @"group": @(tab.groupID),
+            @"preview": tab.previewData ?: [NSData data],
             @"url": tab.ntp ? @"" : (tab.url ? tab.url : @""),
             @"title": tab.title ? tab.title : @"",
         }];
@@ -3265,8 +3282,8 @@ static BOOL useHostWindow;
     if (_restored)
         return;
     YKStore *store = [YKStore shared];
-    NSArray *saved = [store savedTabs];
-    NSInteger selected = [store savedSelectedTab];
+    NSInteger selected = 0;
+    NSArray *saved = [store savedTabsWithSelection:&selected];
     [_tabs removeAllObjects];
     for (NSDictionary *entry in saved) {
         YKTab *tab = [[[YKTab alloc] init] autorelease];
@@ -3276,6 +3293,7 @@ static BOOL useHostWindow;
         tab.url = url ? url : @"";
         tab.title = title ? title : @"";
         tab.ntp = ![tab.url length];
+        tab.previewData = [entry objectForKey:@"preview"];
         [_tabs addObject:tab];
     }
     if ([_tabs count] == 0) {
@@ -3770,12 +3788,21 @@ static BOOL useHostWindow;
         LOG(INFO) << "yoko: no frame for tab preview";
         return;
     }
-    if (count >= 12) {
+    if (count >= kPreviewLimit) {
         oldest.preview = nil;
         [_grid updatePreviewForTab:oldest];
     }
     LOG(INFO) << "yoko: tab preview " << image.size.width << "x" << image.size.height;
     target.preview = image;
+    if (!target.withoutHistory && !target.ntp && !target.loading) {
+        NSData *jpeg = UIImageJPEGRepresentation(image, 0.72);
+        if (jpeg.length && jpeg.length <= YK_STORE_PREVIEW_MAX) {
+            target.previewData = jpeg;
+            [self saveTabsSoon];
+        } else {
+            LOG(WARNING) << "yoko: could not cache tab preview";
+        }
+    }
     [_grid updatePreviewForTab:target];
 }
 
@@ -3828,6 +3855,29 @@ static BOOL useHostWindow;
         }, _previewSerial));
 }
 
+- (void)restoreTabPreviews {
+#if defined(__arm__) && !defined(__arm64__)
+    if (!yk_allow_preview(yoko::VirtualMemoryMB()))
+        return;
+#endif
+    NSUInteger count = 0;
+    for (YKTab *tab in _tabs)
+        count += tab.preview != nil;
+    for (YKTab *tab in _tabs) {
+        if (count >= kPreviewLimit)
+            break;
+        if (!tab.previewData || tab.preview || tab.withoutHistory)
+            continue;
+        UIImage *image = [UIImage imageWithData:tab.previewData];
+        if (image && image.size.width <= 240 && image.size.height <= 288) {
+            tab.preview = image;
+            ++count;
+        } else {
+            tab.previewData = nil;
+        }
+    }
+}
+
 - (void)showTabSwitcher {
     if (_editing)
         [self endAddressEditing];
@@ -3837,6 +3887,8 @@ static BOOL useHostWindow;
         _grid = [[YKTabGrid alloc] initWithBrowser:self];
     if (entering) {
         [self capturePreview];
+        if (!_selected.withoutHistory)
+            [self restoreTabPreviews];
         [_grid showWithoutHistory:_selected.withoutHistory];
         [self.view addSubview:_grid];
     }
@@ -3924,11 +3976,13 @@ static BOOL useHostWindow;
         [CheckedTouchIcons() removeAllObjects];
         [SiteIcons() removeAllObjects];
     }
+    if (history || cache) {
+        [self releaseTabPreviews];
+        for (YKTab *tab in _tabs)
+            tab.previewData = nil;
+        [self saveTabsNow];
+    }
     if (history) {
-        for (YKTab *tab in _tabs) {
-            if (tab.ntp)
-                tab.preview = nil;
-        }
         [store clearHistory];
         [store clearClosedTabs];
     }

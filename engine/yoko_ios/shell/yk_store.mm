@@ -645,6 +645,13 @@ static BOOL YKValidEngineName(NSString *name) {
             valid = NO;
             break;
         }
+        NSData *preview = [entry objectForKey:@"preview"];
+        if (preview && ![preview isKindOfClass:[NSData class]]) {
+            valid = NO;
+            break;
+        }
+        records[index].preview = (unsigned char *)preview.bytes;
+        records[index].preview_size = preview.length;
         records[index].group_id = [[entry objectForKey:@"group"] unsignedIntValue];
         records[index].url = (char *)[url UTF8String];
         records[index].title = (char *)[title UTF8String];
@@ -655,7 +662,8 @@ static BOOL YKValidEngineName(NSString *name) {
     return saved;
 }
 
-- (NSArray *)savedTabs {
+- (NSArray *)savedTabsWithSelection:(NSInteger *)selected {
+    *selected = 0;
     if (!_store)
         return @[];
     yk_tabs tabs = {0};
@@ -663,25 +671,17 @@ static BOOL YKValidEngineName(NSString *name) {
         return @[];
     NSMutableArray *result = [NSMutableArray arrayWithCapacity:tabs.count];
     for (size_t index = 0; index < tabs.count; ++index) {
-        [result addObject:@{
-            @"group": @(tabs.items[index].group_id),
-            @"url": StringFromC(tabs.items[index].url),
-            @"title": StringFromC(tabs.items[index].title),
-        }];
+        yk_tab *tab = &tabs.items[index];
+        NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @(tab->group_id), @"group", StringFromC(tab->url), @"url",
+            StringFromC(tab->title), @"title", nil];
+        if (tab->preview_size)
+            [entry setObject:[NSData dataWithBytes:tab->preview length:tab->preview_size] forKey:@"preview"];
+        [result addObject:entry];
     }
+    *selected = (NSInteger)tabs.selected;
     yk_tabs_free(&tabs);
     return result;
-}
-
-- (NSInteger)savedSelectedTab {
-    if (!_store)
-        return 0;
-    yk_tabs tabs = {0};
-    if (yk_store_tabs_load(_store, &tabs) != YK_OK)
-        return 0;
-    NSInteger selected = (NSInteger)tabs.selected;
-    yk_tabs_free(&tabs);
-    return selected;
 }
 
 - (BOOL)lastRunEndedAtStart {

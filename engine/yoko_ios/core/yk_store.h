@@ -16,6 +16,7 @@ extern "C" {
 #define YK_STORE_BOOKMARK_LIMIT 1024
 #define YK_STORE_CLOSED_LIMIT 10
 #define YK_STORE_TAB_LIMIT 64
+#define YK_STORE_PREVIEW_MAX 65536
 
 typedef struct yk_store yk_store;
 
@@ -37,6 +38,8 @@ typedef struct {
     char *url;
     char *title;
     unsigned group_id;
+    unsigned char *preview;
+    size_t preview_size;
 } yk_tab;
 
 typedef struct {
