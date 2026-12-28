@@ -148,3 +148,14 @@ YK_VIDEO_KEY(TransferFunction_SMPTE_ST_428_1, "SMPTE_ST_428_1");
 YK_VIDEO_KEY(TransferFunction_sRGB, "sRGB");
 YK_VIDEO_KEY(YCbCrMatrix_ITU_R_2020, "ITU_R_2020");
 #endif
+
+/* iOS 14 has only the borrowed attachment, Chromium releases the copy */
+extern CFTypeRef CVBufferGetAttachment(const void *buffer, CFStringRef key, uint32_t *mode);
+
+YK_HIDDEN CFTypeRef CVBufferCopyAttachment(const void *buffer, CFStringRef key, uint32_t *mode) {
+    YK_SYSTEM(CVBufferCopyAttachment);
+    if (yk_system)
+        return yk_system(buffer, key, mode);
+    CFTypeRef value = CVBufferGetAttachment(buffer, key, mode);
+    return value ? CFRetain(value) : NULL;
+}
