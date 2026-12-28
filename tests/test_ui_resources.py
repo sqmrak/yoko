@@ -204,7 +204,8 @@ class Resources(unittest.TestCase):
         search = theme.split("- (void)styleSearchField:", 1)[1].split("- (void)styleField:", 1)[0]
         self.assertIn("field.textColor = _dark ? [UIColor whiteColor] : _text;", search)
         self.assertIn("field.keyboardAppearance = _dark ? UIKeyboardAppearanceAlert : UIKeyboardAppearanceDefault;", search)
-        self.assertIn("setTitleColor:_classic && _dark ? [UIColor whiteColor] : _secondaryText", search)
+        self.assertIn("button.adjustsImageWhenHighlighted = !_classic;", search)
+        self.assertIn("setTitleColor:_classic ? _text : _secondaryText", search)
         self.assertNotIn('YKClassicIcon(@"search", [UIColor whiteColor], YES)', (shell / "yk_settings.mm").read_text())
 
     def test_classic_address_bar(self):
@@ -295,7 +296,10 @@ class Resources(unittest.TestCase):
 
     def test_address_keyboard(self):
         source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
-        self.assertIn("_addressField.keyboardType = UIKeyboardTypeDefault;", source)
+        self.assertIn("_addressField.keyboardType = UIKeyboardTypeURL;", source)
+        layout = source.split("- (void)layoutInterface {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("bringSubviewToFront:", layout)
+        self.assertIn("if (resize)\n            [self updateStrip];", layout)
         self.assertIn("_addressField.rightView = _cancelButton;", source)
         self.assertIn("_addressField.rightViewMode = UITextFieldViewModeWhileEditing;", source)
         self.assertIn('IconButton(@"close", _theme.secondaryText, self, @selector(cancelAddress))', source)
