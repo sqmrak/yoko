@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include <yoko.h>
 
+#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -211,6 +212,17 @@ static void test_disk(void) {
     yk_tab entry = {"https://persist.example/", "Persist", 3, preview, sizeof(preview)};
     yk_tabs tabs = {0};
     expect_ok(yk_store_tabs_save(store, &entry, 1, 0), "save group");
+    sqlite3 *db = NULL;
+    expect(sqlite3_open(path, &db) == SQLITE_OK, "open preview test connection");
+    expect(sqlite3_exec(db, "CREATE TRIGGER reject_preview BEFORE INSERT ON meta "
+                            "WHEN NEW.name GLOB 'tabs.preview.*' "
+                            "BEGIN SELECT RAISE(ABORT, 'preview write failed'); END",
+                        NULL, NULL, NULL) == SQLITE_OK, "reject the next preview write");
+    entry.group_id = 4;
+    expect(yk_store_tabs_save(store, &entry, 1, 0) != YK_OK, "report preview write failure");
+    expect(sqlite3_exec(db, "DROP TRIGGER reject_preview", NULL, NULL, NULL) == SQLITE_OK,
+           "allow preview writes again");
+    expect(sqlite3_close(db) == SQLITE_OK, "close preview test connection");
     entry.preview_size = YK_STORE_PREVIEW_MAX + 1;
     expect(yk_store_tabs_save(store, &entry, 1, 0) == YK_ERR_INVALID, "reject oversized preview");
     entry.preview_size = 0;
