@@ -245,12 +245,13 @@ static UIImage *YKGloss(BOOL dark, YKGlossShape shape) {
 
 - (void)styleSearchButton:(UIButton *)button radius:(CGFloat)radius {
     button.layer.cornerRadius = _classic ? 0 : radius;
+    button.adjustsImageWhenHighlighted = !_classic;
     [button setBackgroundImage:_searchField forState:UIControlStateNormal];
     button.backgroundColor = _classic ? (_searchField ? [UIColor clearColor] : _surface) : _surfaceHigh;
     button.titleLabel.shadowOffset = CGSizeMake(0, _dark ? -1 : 1);
     UIColor *shadow = _dark ? [UIColor blackColor] : [UIColor whiteColor];
     [button setTitleShadowColor:_classic ? shadow : nil forState:UIControlStateNormal];
-    [button setTitleColor:_classic && _dark ? [UIColor whiteColor] : _secondaryText forState:UIControlStateNormal];
+    [button setTitleColor:_classic ? _text : _secondaryText forState:UIControlStateNormal];
 }
 
 - (void)styleField:(UITextField *)field radius:(CGFloat)radius {

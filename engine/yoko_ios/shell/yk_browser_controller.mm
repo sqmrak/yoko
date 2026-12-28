@@ -1580,7 +1580,7 @@ static BOOL useHostWindow;
     _addressField.font = BodyFont(16);
     _addressField.autocorrectionType = UITextAutocorrectionTypeNo;
     _addressField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    _addressField.keyboardType = UIKeyboardTypeDefault;
+    _addressField.keyboardType = UIKeyboardTypeURL;
     _addressField.returnKeyType = UIReturnKeyGo;
     _addressField.delegate = self;
     _addressField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
@@ -1733,16 +1733,20 @@ static BOOL useHostWindow;
     CGFloat leftInset = _fullscreen ? 0 : safe.left;
     CGFloat rightInset = _fullscreen ? 0 : safe.right;
     CGFloat toolbarWidth = bounds.size.width - leftInset - rightInset;
+    BOOL wasWide = _wide;
     _wide = yk_wide_toolbar(_strip != nil, toolbarWidth);
     BOOL home = yk_home_buttons(_theme.isClassic, _wide, _selected.ntp, _editing);
     BOOL round = home && _theme.isClassic;
+    BOOL stripHidden = _strip.hidden;
     _strip.hidden = _stripPlus.hidden = !_wide || _fullscreen || round;
     if (_wide && !_fullscreen && !round) {
         _toolbarHidden = NO;
+        BOOL resize = !wasWide || stripHidden || _strip.bounds.size.width != toolbarWidth - 56;
         _strip.frame = CGRectMake(leftInset, topInset, toolbarWidth - 56, 44);
         _stripPlus.frame = CGRectMake(leftInset + toolbarWidth - 56, topInset, 48, 44);
         topInset += 44;
-        [self updateStrip];
+        if (resize)
+            [self updateStrip];
     }
     BOOL hidden = _toolbarHidden && !_editing && !_fullscreen && !_selected.ntp;
     BOOL editing = _editing;
@@ -1809,15 +1813,12 @@ static BOOL useHostWindow;
     _suggestionBackdrop.hidden = !editing;
     if (editing) {
         _suggestionBackdrop.frame = viewport;
-        [self.view bringSubviewToFront:_suggestionBackdrop];
         CGFloat top = CGRectGetMaxY(_toolbar.frame) + 2;
         CGFloat bottom = _keyboardVisible ? MIN(_keyboardTop, contentBottom) : contentBottom;
         CGFloat rows = [_suggestionPages count] + (_suggestionText.length ? 1 : 0);
         _suggestions.frame = CGRectMake(leftInset + fieldX, top, _addressField.frame.size.width,
                                         MIN(rows * _suggestions.rowHeight, MAX(0, bottom - top - 4)));
         _suggestions.hidden = NO;
-        [self.view bringSubviewToFront:_suggestions];
-        [self.view bringSubviewToFront:_toolbar];
     } else {
         _suggestions.hidden = YES;
     }
@@ -2913,6 +2914,10 @@ static BOOL useHostWindow;
 - (void)beginAddressEditing {
     if (_editing)
         return;
+    // reordering siblings during every iOS 6 keyboard layout schedules another layout
+    [self.view bringSubviewToFront:_suggestionBackdrop];
+    [self.view bringSubviewToFront:_suggestions];
+    [self.view bringSubviewToFront:_toolbar];
     _editing = YES;
     _toolbarHidden = NO;
     [self hideFindBarNow];
