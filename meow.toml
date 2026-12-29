@@ -33,14 +33,12 @@ master = "art/icon.png"
 out = "build/pictures/icons"
 preset = "ios"
 sizes = { "Icon-60.png" = 60 }
-round = 0.18
 
 [icons.foxium]
 master = "art/foxium.png"
 out = "build/pictures/foxium"
 preset = "ios"
 sizes = { "Icon-60.png" = 60 }
-round = 0.18
 
 # legacy launch images for ios 5 to 9 plus the ipad sizes. the eight
 # UILaunchImages entries in Info.plist resolve to files in this set
