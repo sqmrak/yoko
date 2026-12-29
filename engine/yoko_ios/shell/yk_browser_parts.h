@@ -2,6 +2,7 @@
 #define YOKO_IOS_SHELL_YK_BROWSER_PARTS_H
 
 #import <UIKit/UIKit.h>
+#import "yoko_ios/shell/yk_store.h"
 #import "yoko_ios/shell/yk_theme.h"
 
 @class YKBrowserController, YKTab;
@@ -35,16 +36,11 @@
 - (void)updatePreviewForTab:(YKTab *)tab;
 @end
 
-UIViewController *YKHistoryList(YKBrowserController *browser);
-UIViewController *YKBookmarksList(YKBrowserController *browser);
-UIViewController *YKRecentTabsList(YKBrowserController *browser);
+UIViewController *YKPageList(YKBrowserController *browser, YKPagesMode mode);
 UIViewController *YKSettings(YKBrowserController *browser);
 UIViewController *YKClearBrowsingData(YKBrowserController *browser);
 UIViewController *YKAbout(YKBrowserController *browser);
 UIViewController *YKLog(YKBrowserController *browser);
 UIViewController *YKCertificates(YKBrowserController *browser);
-
-/* wrapped in a navigation controller with the palette's bar and title */
-UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme);
 
 #endif

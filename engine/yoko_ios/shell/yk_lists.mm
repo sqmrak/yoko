@@ -7,12 +7,6 @@
 #import "yoko_ios/shell/yk_theme.h"
 #import "yoko_ios/shell/yk_ui_internal.h"
 
-typedef enum {
-    YKPagesHistory = 0,
-    YKPagesBookmarks = 1,
-    YKPagesRecent = 2
-} YKPagesMode;
-
 @interface YKPagesController : YKTableController <UITableViewDataSource>
 @property(nonatomic, assign) YKPagesMode mode;
 @end
@@ -61,18 +55,9 @@ typedef enum {
 
 - (void)reloadPages {
     YKStore *store = [YKStore shared];
-    NSArray *pages = nil;
-    switch (_mode) {
-    case YKPagesHistory:
-        pages = [store historyWithLimit:1000];
-        break;
-    case YKPagesBookmarks:
-        pages = [store bookmarks];
-        break;
-    case YKPagesRecent:
-        pages = [store closedTabs];
-        break;
-    }
+    NSArray *pages = [store pagesIn:_mode];
+    if (!pages)
+        return;
     [_pages release];
     _pages = [pages retain];
     NSString *empty = nil;
@@ -144,17 +129,8 @@ typedef enum {
     if (!page)
         return;
     YKStore *store = [YKStore shared];
-    switch (_mode) {
-    case YKPagesHistory:
-        [store removeHistoryURL:page.url];
-        break;
-    case YKPagesBookmarks:
-        [store removeBookmark:page.url];
-        break;
-    case YKPagesRecent:
-        [store removeClosedTab:page.url];
-        break;
-    }
+    if (![store removeURL:page.url from:_mode])
+        return;
     [self reloadPages];
 }
 
@@ -172,28 +148,15 @@ typedef enum {
 
 - (void)clearPages {
     YKStore *store = [YKStore shared];
-    if (_mode == YKPagesHistory)
-        [store clearHistory];
-    else
-        [store clearClosedTabs];
+    if (_mode == YKPagesBookmarks || ![store clearPagesIn:_mode])
+        return;
     [self reloadPages];
 }
 
 @end
 
-UIViewController *YKHistoryList(YKBrowserController *browser) {
-    return [[[YKPagesController alloc] initWithBrowser:browser
-                                                  mode:YKPagesHistory] autorelease];
-}
-
-UIViewController *YKBookmarksList(YKBrowserController *browser) {
-    return [[[YKPagesController alloc] initWithBrowser:browser
-                                                  mode:YKPagesBookmarks] autorelease];
-}
-
-UIViewController *YKRecentTabsList(YKBrowserController *browser) {
-    return [[[YKPagesController alloc] initWithBrowser:browser
-                                                  mode:YKPagesRecent] autorelease];
+UIViewController *YKPageList(YKBrowserController *browser, YKPagesMode mode) {
+    return [[[YKPagesController alloc] initWithBrowser:browser mode:mode] autorelease];
 }
 
 @interface YKClearDataController : YKTableController <UITableViewDataSource>

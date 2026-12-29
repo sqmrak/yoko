@@ -580,12 +580,12 @@ static void YKChangeAppearance(UIView *host, CGPoint center, void (^apply)(void)
     [self addSwitch:@"jit"
               title:YKText(@"JavaScript JIT")
                icon:@"bolt"
-                 on:jitAvailable && ![store hasEngineFile:@"jitless"]
+                 on:jitAvailable && [store engineFeatureEnabled:YKEngineJIT]
            disabled:!jitAvailable];
     [self addSwitch:@"gpu"
               title:YKText(@"Hardware graphics")
                icon:@"hardware"
-                 on:![store hasEngineFile:@"nogpu"]
+                 on:[store engineFeatureEnabled:YKEngineGraphics]
            disabled:NO];
     [self addAction:@"log"
               title:YKText(@"Log")
@@ -880,8 +880,8 @@ static void YKChangeAppearance(UIView *host, CGPoint center, void (^apply)(void)
         store.hideToolbarOnScroll = on;
         [self.browser applyToolbarSettings];
     } else if ([key isEqualToString:@"jit"] || [key isEqualToString:@"gpu"]) {
-        NSString *file = [key isEqualToString:@"jit"] ? @"jitless" : @"nogpu";
-        if (![store setEngineFile:file present:!on]) {
+        YKEngineFeature feature = [key isEqualToString:@"jit"] ? YKEngineJIT : YKEngineGraphics;
+        if (![store setEngineFeature:feature enabled:on]) {
             toggle.on = [[row objectForKey:@"on"] boolValue];
             [YKPopup showIn:self.navigationController.view theme:self.theme
                       title:YKText(@"Could not save settings") message:nil
@@ -903,7 +903,7 @@ static void YKChangeAppearance(UIView *host, CGPoint center, void (^apply)(void)
     if ([kind isEqualToString:@"action"]) {
         NSString *action = [row objectForKey:@"action"];
         if ([action isEqualToString:@"cleardata"]) {
-            [self.browser showClearBrowsingData];
+            [self.browser presentScreen:YKClearBrowsingData(self.browser)];
         } else if ([action isEqualToString:@"certificates"]) {
             [self.navigationController pushViewController:YKCertificates(self.browser) animated:YES];
         } else if ([action isEqualToString:@"update"]) {

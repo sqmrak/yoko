@@ -15,6 +15,10 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIDevice.h>
 
+@interface YKPage ()
+- (instancetype)initWithRecord:(const yk_page *)record;
+@end
+
 @interface YKStore ()
 - (NSString *)siteKeyForHost:(NSString *)host;
 @end
@@ -52,17 +56,29 @@ NSString *HostKey(NSString *host) {
     return [NSString stringWithUTF8String:key];
 }
 
-NSArray *PagesFromC(const yk_pages *pages) {
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity:pages->count];
-    for (size_t index = 0; index < pages->count; ++index) {
-        YKPage *page = [[[YKPage alloc] init] autorelease];
-        page.url = [NSString stringWithUTF8String:pages->items[index].url];
-        page.title = [NSString stringWithUTF8String:pages->items[index].title];
-        page.time = (NSTimeInterval)pages->items[index].time_ms / 1000.0;
-        page.visits = (NSInteger)pages->items[index].visits;
-        [result addObject:page];
+BOOL PageOperation(yk_status status) {
+    if (status == YK_OK)
+        return YES;
+    fprintf(stderr, "yoko: page store: %s\n", yk_status_name(status));
+    return NO;
+}
+
+NSArray<YKPage *> *TakePages(yk_status status, yk_pages *pages) {
+    NSMutableArray<YKPage *> *rows = nil;
+    if (PageOperation(status)) {
+        rows = [NSMutableArray arrayWithCapacity:pages->count];
+        for (size_t index = 0; index < pages->count; ++index) {
+            YKPage *page = [[YKPage alloc] initWithRecord:&pages->items[index]];
+            if (!page) {
+                fprintf(stderr, "yoko: invalid page at index %zu\n", index);
+                continue;
+            }
+            [rows addObject:page];
+            [page release];
+        }
     }
-    return result;
+    yk_pages_free(pages);
+    return rows;
 }
 
 NSString *StringFromC(const char *text) {
@@ -72,6 +88,22 @@ NSString *StringFromC(const char *text) {
 }  // namespace
 
 @implementation YKPage
+
+- (instancetype)initWithRecord:(const yk_page *)record {
+    self = [super init];
+    if (!self)
+        return nil;
+    _url = record->url ? [[NSString alloc] initWithUTF8String:record->url] : nil;
+    if (!_url.length) {
+        [self release];
+        return nil;
+    }
+    if (record->title)
+        _title = [[NSString alloc] initWithUTF8String:record->title];
+    _time = record->time_ms / 1000.0;
+    _visits = (NSInteger)MIN(record->visits, (int64_t)NSIntegerMax);
+    return self;
+}
 
 - (void)dealloc {
     [_url release];
@@ -140,10 +172,6 @@ NSString *StringFromC(const char *text) {
         _storageAvailable = YES;
     }
     return self;
-}
-
-- (NSString *)dataDirectory {
-    return DataDirectory();
 }
 
 #pragma mark - settings
@@ -399,15 +427,15 @@ NSString *StringFromC(const char *text) {
     return result;
 }
 
-- (NSArray *)hostsWithValue:(BOOL)value keyAds:(BOOL)ads {
+- (NSArray *)adBlockExceptions {
     if (!_store)
         return @[];
     yk_site_entries entries = {0};
-    if (yk_store_site_list(_store, ads ? YK_SITE_ADS : YK_SITE_DESKTOP, &entries) != YK_OK)
+    if (yk_store_site_list(_store, YK_SITE_ADS, &entries) != YK_OK)
         return @[];
     NSMutableArray *result = [NSMutableArray array];
     for (size_t index = 0; index < entries.count; ++index) {
-        if ((entries.items[index].value != 0) == value)
+        if (!entries.items[index].value)
             [result addObject:StringFromC(entries.items[index].host)];
     }
     yk_site_entries_free(&entries);
@@ -416,48 +444,36 @@ NSString *StringFromC(const char *text) {
 
 #pragma mark - engine files
 
-static BOOL YKValidEngineName(NSString *name) {
-    if (![name length])
-        return NO;
-    for (NSUInteger index = 0; index < [name length]; ++index) {
-        unichar c = [name characterAtIndex:index];
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'))
-            return NO;
-        if (c == '.') {
-            if (index == 0 || index + 1 == [name length])
-                return NO;
-        }
+static NSString *DisabledFeaturePath(YKEngineFeature feature) {
+    switch (feature) {
+    case YKEngineJIT:
+        return [DataDirectory() stringByAppendingPathComponent:@"jitless"];
+    case YKEngineGraphics:
+        return [DataDirectory() stringByAppendingPathComponent:@"nogpu"];
     }
-    return YES;
+    return nil;
 }
 
-- (NSString *)enginePath:(NSString *)name {
-    if (!YKValidEngineName(name))
-        return nil;
-    return [[self dataDirectory] stringByAppendingPathComponent:name];
+- (BOOL)engineFeatureEnabled:(YKEngineFeature)feature {
+    NSString *path = DisabledFeaturePath(feature);
+    return path && ![[NSFileManager defaultManager] fileExistsAtPath:path];
 }
 
-- (BOOL)hasEngineFile:(NSString *)name {
-    NSString *path = [self enginePath:name];
-    return path ? [[NSFileManager defaultManager] fileExistsAtPath:path] : NO;
-}
-
-- (BOOL)setEngineFile:(NSString *)name present:(BOOL)present {
-    NSString *path = [self enginePath:name];
+- (BOOL)setEngineFeature:(YKEngineFeature)feature enabled:(BOOL)enabled {
+    NSString *path = DisabledFeaturePath(feature);
     if (!path)
         return NO;
-    if (present)
+    if (!enabled)
         return [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:path])
-        return YES;
-    return [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+    const char *name = path.fileSystemRepresentation;
+    return name && (unlink(name) == 0 || errno == ENOENT);
 }
 
 - (NSString *)logPathForRun:(NSUInteger)run {
     NSArray *names = @[@"yoko.log", @"yoko.previous.log", @"yoko.previous-2.log", @"yoko.previous-3.log"];
     if (run >= names.count)
         return nil;
-    return [[self dataDirectory] stringByAppendingPathComponent:[names objectAtIndex:run]];
+    return [DataDirectory() stringByAppendingPathComponent:[names objectAtIndex:run]];
 }
 
 - (BOOL)clearLogForRun:(NSUInteger)run {
@@ -500,11 +516,17 @@ static BOOL YKValidEngineName(NSString *name) {
 
 #pragma mark - history, bookmarks, closed tabs
 
-- (BOOL)addVisit:(NSString *)url title:(NSString *)title {
-    if (!_store || ![url length])
+- (BOOL)saveURL:(NSString *)url title:(NSString *)title inList:(YKPagesMode)mode {
+    if (!_store || !url.length)
         return NO;
-    return yk_store_history_add(_store, [url UTF8String], [title UTF8String],
-                                NowMilliseconds()) == YK_OK;
+    auto add = yk_store_history_add;
+    switch (mode) {
+    case YKPagesHistory: break;
+    case YKPagesBookmarks: add = yk_store_bookmark_add; break;
+    case YKPagesRecent: add = yk_store_closed_add; break;
+    default: return NO;
+    }
+    return PageOperation(add(_store, url.UTF8String, title.UTF8String, NowMilliseconds()));
 }
 
 - (BOOL)setTitle:(NSString *)title forURL:(NSString *)url {
@@ -513,14 +535,28 @@ static BOOL YKValidEngineName(NSString *name) {
     return yk_store_history_title(_store, [url UTF8String], [title UTF8String]) == YK_OK;
 }
 
-- (BOOL)removeHistoryURL:(NSString *)url {
-    if (!_store || ![url length])
+- (BOOL)removeURL:(NSString *)url from:(YKPagesMode)mode {
+    if (!_store || !url.length)
         return NO;
-    return yk_store_history_remove(_store, [url UTF8String]) == YK_OK;
+    const char *key = url.UTF8String;
+    switch (mode) {
+    case YKPagesHistory: return PageOperation(yk_store_history_remove(_store, key));
+    case YKPagesBookmarks: return PageOperation(yk_store_bookmark_remove(_store, key));
+    case YKPagesRecent: return PageOperation(yk_store_closed_remove(_store, key));
+    }
+    return NO;
 }
 
-- (BOOL)clearHistory {
-    if (!_store || yk_store_history_clear(_store) != YK_OK)
+- (BOOL)clearPagesIn:(YKPagesMode)mode {
+    if (!_store)
+        return NO;
+    switch (mode) {
+    case YKPagesRecent: return PageOperation(yk_store_closed_clear(_store));
+    case YKPagesBookmarks: return PageOperation(yk_store_bookmark_clear(_store));
+    case YKPagesHistory: break;
+    default: return NO;
+    }
+    if (!PageOperation(yk_store_history_clear(_store)))
         return NO;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults removeObjectForKey:@"YKSiteOrder"];
@@ -528,61 +564,43 @@ static BOOL YKValidEngineName(NSString *name) {
     return YES;
 }
 
-- (NSArray *)historyWithLimit:(NSUInteger)limit {
+- (NSArray<YKPage *> *)pagesIn:(YKPagesMode)mode {
+    if (!_store)
+        return nil;
+    yk_pages pages = {};
+    switch (mode) {
+    case YKPagesHistory:
+        return [self latestVisits:1000];
+    case YKPagesBookmarks:
+        return TakePages(yk_store_bookmark_list(_store, 0, YK_STORE_BOOKMARK_LIMIT, &pages), &pages);
+    case YKPagesRecent:
+        return TakePages(yk_store_closed_list(_store, &pages), &pages);
+    }
+    return nil;
+}
+
+- (NSArray<YKPage *> *)latestVisits:(NSUInteger)limit {
     if (!_store)
         return @[];
     yk_pages pages = {0};
     yk_status status = yk_store_history_list(_store, 0, limit, &pages);
-    NSArray *result = status == YK_OK ? PagesFromC(&pages) : @[];
-    yk_pages_free(&pages);
-    return result;
+    return TakePages(status, &pages);
 }
 
-- (NSArray *)mostVisited:(NSUInteger)limit {
+- (NSArray<YKPage *> *)mostVisited:(NSUInteger)limit {
     if (!_store)
         return @[];
     yk_pages pages = {0};
     yk_status status = yk_store_history_most_visited(_store, limit, &pages);
-    NSArray *result = status == YK_OK ? PagesFromC(&pages) : @[];
-    yk_pages_free(&pages);
-    return result;
+    return TakePages(status, &pages);
 }
 
-- (NSArray *)suggestionsForQuery:(NSString *)query limit:(NSUInteger)limit {
+- (NSArray<YKPage *> *)suggestionsForQuery:(NSString *)query limit:(NSUInteger)limit {
     if (!_store)
         return @[];
     yk_pages pages = {0};
     yk_status status = yk_store_suggest(_store, query ? [query UTF8String] : "", limit, &pages);
-    NSArray *result = status == YK_OK ? PagesFromC(&pages) : @[];
-    yk_pages_free(&pages);
-    return result;
-}
-
-- (BOOL)addBookmark:(NSString *)url title:(NSString *)title {
-    if (!_store || ![url length])
-        return NO;
-    return yk_store_bookmark_add(_store, [url UTF8String], [title UTF8String],
-                                 NowMilliseconds()) == YK_OK;
-}
-
-- (BOOL)removeBookmark:(NSString *)url {
-    if (!_store || ![url length])
-        return NO;
-    return yk_store_bookmark_remove(_store, [url UTF8String]) == YK_OK;
-}
-
-- (BOOL)clearBookmarks {
-    return _store && yk_store_bookmark_clear(_store) == YK_OK;
-}
-
-- (NSArray *)bookmarks {
-    if (!_store)
-        return @[];
-    yk_pages pages = {0};
-    yk_status status = yk_store_bookmark_list(_store, 0, YK_STORE_BOOKMARK_LIMIT, &pages);
-    NSArray *result = status == YK_OK ? PagesFromC(&pages) : @[];
-    yk_pages_free(&pages);
-    return result;
+    return TakePages(status, &pages);
 }
 
 - (BOOL)isBookmarked:(NSString *)url {
@@ -593,33 +611,6 @@ static BOOL YKValidEngineName(NSString *name) {
     if (status != YK_OK)
         fprintf(stderr, "yoko: bookmark lookup failed: %s\n", yk_status_name(status));
     return found ? YES : NO;
-}
-
-- (BOOL)addClosedTab:(NSString *)url title:(NSString *)title {
-    if (!_store || ![url length])
-        return NO;
-    return yk_store_closed_add(_store, [url UTF8String], [title UTF8String],
-                               NowMilliseconds()) == YK_OK;
-}
-
-- (BOOL)removeClosedTab:(NSString *)url {
-    if (!_store || ![url length])
-        return NO;
-    return yk_store_closed_remove(_store, [url UTF8String]) == YK_OK;
-}
-
-- (BOOL)clearClosedTabs {
-    return _store && yk_store_closed_clear(_store) == YK_OK;
-}
-
-- (NSArray *)closedTabs {
-    if (!_store)
-        return @[];
-    yk_pages pages = {0};
-    yk_status status = yk_store_closed_list(_store, &pages);
-    NSArray *result = status == YK_OK ? PagesFromC(&pages) : @[];
-    yk_pages_free(&pages);
-    return result;
 }
 
 #pragma mark - tabs and the run marker

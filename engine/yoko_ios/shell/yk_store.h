@@ -5,12 +5,23 @@
 
 #include "yoko_ios/shell/yk_appearance.h"
 
+typedef enum {
+    YKEngineJIT,
+    YKEngineGraphics
+} YKEngineFeature;
+
+typedef enum {
+    YKPagesHistory = 0,
+    YKPagesBookmarks = 1,
+    YKPagesRecent = 2
+} YKPagesMode;
+
 /* a page of history, a bookmark or a closed tab */
 @interface YKPage : NSObject
-@property(nonatomic, copy) NSString *url;
-@property(nonatomic, copy) NSString *title;
-@property(nonatomic, assign) NSTimeInterval time;
-@property(nonatomic, assign) NSInteger visits;
+@property(nonatomic, readonly, copy) NSString *url;
+@property(nonatomic, readonly, copy) NSString *title;
+@property(nonatomic, readonly) NSTimeInterval time;
+@property(nonatomic, readonly) NSInteger visits;
 - (NSString *)displayTitle;
 @end
 
@@ -19,7 +30,7 @@
 + (YKStore *)shared;
 + (BOOL)classicAvailable;
 
-/* 0 when the database opened; the store still answers from memory */
+/* false when the database could only be opened in memory */
 @property(nonatomic, readonly, assign) BOOL storageAvailable;
 
 /* settings: all are main-thread values except the site queries */
@@ -50,34 +61,23 @@
 - (BOOL)removeCertificateForHost:(NSString *)host;
 - (NSArray *)certificateHosts;
 
-/* site keys kept by the store, for the engine: ads and desktop choices */
-- (NSArray *)hostsWithValue:(BOOL)value keyAds:(BOOL)ads;
+- (NSArray *)adBlockExceptions;
 
-- (BOOL)hasEngineFile:(NSString *)name;
-- (BOOL)setEngineFile:(NSString *)name present:(BOOL)present;
+- (BOOL)engineFeatureEnabled:(YKEngineFeature)feature;
+- (BOOL)setEngineFeature:(YKEngineFeature)feature enabled:(BOOL)enabled;
 
-- (NSString *)dataDirectory;
 - (NSString *)logForRun:(NSUInteger)run;
 - (BOOL)clearLogForRun:(NSUInteger)run;
 
-- (BOOL)addVisit:(NSString *)url title:(NSString *)title;
-- (BOOL)setTitle:(NSString *)title forURL:(NSString *)url;
-- (BOOL)removeHistoryURL:(NSString *)url;
-- (BOOL)clearHistory;
-- (NSArray *)historyWithLimit:(NSUInteger)limit;
-- (NSArray *)mostVisited:(NSUInteger)limit;
-- (NSArray *)suggestionsForQuery:(NSString *)query limit:(NSUInteger)limit;
-
-- (BOOL)addBookmark:(NSString *)url title:(NSString *)title;
-- (BOOL)removeBookmark:(NSString *)url;
-- (BOOL)clearBookmarks;
-- (NSArray *)bookmarks;
+- (BOOL)saveURL:(NSString *)url title:(NSString *)title inList:(YKPagesMode)mode;
+- (BOOL)removeURL:(NSString *)url from:(YKPagesMode)mode;
+- (BOOL)clearPagesIn:(YKPagesMode)mode;
+- (NSArray<YKPage *> *)pagesIn:(YKPagesMode)mode;
 - (BOOL)isBookmarked:(NSString *)url;
-
-- (BOOL)addClosedTab:(NSString *)url title:(NSString *)title;
-- (BOOL)removeClosedTab:(NSString *)url;
-- (BOOL)clearClosedTabs;
-- (NSArray *)closedTabs;
+- (BOOL)setTitle:(NSString *)title forURL:(NSString *)url;
+- (NSArray<YKPage *> *)latestVisits:(NSUInteger)limit;
+- (NSArray<YKPage *> *)mostVisited:(NSUInteger)limit;
+- (NSArray<YKPage *> *)suggestionsForQuery:(NSString *)query limit:(NSUInteger)limit;
 
 - (BOOL)saveTabs:(NSArray *)tabs selected:(NSInteger)selected;
 - (NSArray *)savedTabsWithSelection:(NSInteger *)selected;
