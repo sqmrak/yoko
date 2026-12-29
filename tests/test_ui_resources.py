@@ -150,8 +150,10 @@ class Resources(unittest.TestCase):
         self.assertNotIn("reloadData", update)
         browser = (shell / "yk_browser_controller.mm").read_text()
         refresh = browser.split("- (BOOL)refreshTab:(YKTab *)tab {", 1)[1].split("\n}", 1)[0]
-        for field in ("loading", "secure", "fullscreen", "canGoBack", "canGoForward"):
-            self.assertIn("tab." + field + " ==", refresh)
+        for field in ("busy", "https", "back", "forward"):
+            self.assertIn("state." + field + " =", refresh)
+        self.assertIn("tab.navigation == state && tab.fullscreen == fullscreen", refresh)
+        self.assertIn("bool operator==(const YKNavigation &) const = default;", browser)
         self.assertIn("if (![self refreshTab:tab])", browser)
 
     def test_rootless_container(self):
@@ -296,7 +298,8 @@ class Resources(unittest.TestCase):
 
     def test_address_keyboard(self):
         source = (ROOT / "engine/yoko_ios/shell/yk_browser_controller.mm").read_text()
-        self.assertIn("_addressField.keyboardType = UIKeyboardTypeURL;", source)
+        self.assertIn("? UIKeyboardTypeWebSearch : UIKeyboardTypeDefault;", source)
+        self.assertNotIn("_addressField.keyboardType = UIKeyboardTypeURL;", source)
         layout = source.split("- (void)layoutInterface {", 1)[1].split("\n}", 1)[0]
         self.assertNotIn("bringSubviewToFront:", layout)
         self.assertIn("if (resize)\n            [self updateStrip];", layout)

@@ -167,7 +167,7 @@
     [_card addSubview:_scroll];
 
     YKTab *tab = [browser selectedTab];
-    BOOL hasPage = tab && !tab.ntp && tab.shell;
+    BOOL hasPage = tab.hasPage;
     if (!grid) {
         _actions = [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
         [_scroll addSubview:_actions];
@@ -495,7 +495,7 @@
         if (!action || ![_url isEqualToString:_browser.selectedTab.url])
             return;
         if (action == 3) {
-            [_browser showHistory];
+            [_browser presentScreen:YKPageList(_browser, YKPagesHistory)];
             return;
         }
         if (action == 2) {
@@ -503,7 +503,7 @@
                     message:YKText(@"All sites") actions:@[YKText(@"Clear browsing data")]
                    selected:-1 destructive:NO completion:^(NSInteger choice) {
                 if (choice == 0)
-                    [_browser showClearBrowsingData];
+                    [_browser presentScreen:YKClearBrowsingData(_browser)];
             }];
             return;
         }

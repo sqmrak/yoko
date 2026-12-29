@@ -141,12 +141,6 @@ std::string LanguageList() {
     return yoko::AcceptLanguages();
 }
 
-void SetTabUserAgent(content::WebContents *contents, BOOL desktop) {
-    std::string agent = desktop ? yoko::DesktopUserAgent() : yoko::UserAgent();
-    contents->SetUserAgentOverride(
-        blink::UserAgentOverride{agent, yoko::UserAgentMetadata(agent)}, false);
-}
-
 UIButton *IconButton(NSString *name, UIColor *color, id target, SEL action) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = CGRectMake(0, 0, kButtonSize, kButtonSize);
@@ -163,7 +157,21 @@ UIFont *BodyFont(CGFloat size) { return [UIFont systemFontOfSize:size]; }
 
 }  // namespace
 
+struct YKNavigation {
+    bool back = false;
+    bool forward = false;
+    bool busy = false;
+    bool https = false;
+
+    bool operator==(const YKNavigation &) const = default;
+};
+
 @interface YKTab ()
+@property(nonatomic, assign) content::Shell *shell;
+@property(nonatomic, assign) YKNavigation navigation;
+@property(nonatomic, assign) BOOL fromNtp;
+@property(nonatomic, assign) BOOL fullscreen;
+@property(nonatomic, assign) NSTimeInterval lastShown;
 @property(nonatomic, assign) NSUInteger previewRequest;
 @property(nonatomic, retain) NSData *previewData;
 - (void)startObserving;
@@ -308,7 +316,7 @@ public:
             !handle->IsErrorPage() && handle->GetURL().SchemeIsHTTPOrHTTPS()) {
             NSString *url = SysUTF8ToNSString(handle->GetURL().spec());
             NSString *title = SysUTF16ToNSString(web_contents()->GetTitle());
-            if (![[YKStore shared] addVisit:url title:title])
+            if (![[YKStore shared] saveURL:url title:title inList:YKPagesHistory])
                 LOG(WARNING) << "yoko: history write failed";
         }
         Changed();
@@ -460,6 +468,12 @@ private:
     return DisplayURL(_url);
 }
 
+- (BOOL)hasPage { return !_ntp && _shell != nullptr; }
+- (BOOL)canGoBack { return _navigation.back; }
+- (BOOL)canGoForward { return _navigation.forward; }
+- (BOOL)loading { return _navigation.busy; }
+- (BOOL)secure { return _navigation.https; }
+
 - (void)startObserving {
     [self stopObserving];
     if (!_shell || !_shell->web_contents())
@@ -471,9 +485,7 @@ private:
 - (void)detachShell {
     [self stopObserving];
     self.shell = nullptr;
-    self.loading = NO;
-    self.canGoBack = NO;
-    self.canGoForward = NO;
+    self.navigation = YKNavigation{};
 }
 
 - (void)stopObserving {
@@ -785,7 +797,7 @@ static UIImage *YKClassicWordmark(void) {
             return YKText(@"Enter a valid website address");
         NSString *host = HostOfGURL(url);
         NSString *title = Trim(name);
-        if (![[YKStore shared] addBookmark:SysUTF8ToNSString(url.spec()) title:title.length ? title : host])
+        if (![[YKStore shared] saveURL:SysUTF8ToNSString(url.spec()) title:(title.length ? title : host) inList:YKPagesBookmarks])
             return YKText(@"The bookmark could not be saved");
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         NSMutableArray *hidden = [NSMutableArray arrayWithArray:[defaults stringArrayForKey:@"YKHiddenSites"] ?: @[]];
@@ -898,7 +910,7 @@ static UIImage *YKClassicWordmark(void) {
     if (!quiet && _browser.selectedTab.ntp) {
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         NSMutableSet *hosts = [NSMutableSet setWithArray:[defaults stringArrayForKey:@"YKHiddenSites"] ?: @[]];
-        for (NSArray *section in @[[[YKStore shared] bookmarks], [[YKStore shared] mostVisited:12]]) {
+        for (NSArray *section in @[[[YKStore shared] pagesIn:YKPagesBookmarks] ?: @[], [[YKStore shared] mostVisited:12] ?: @[]]) {
             for (YKPage *page in section) {
                 if (pages.count >= 24)
                     break;
@@ -980,22 +992,19 @@ static UIImage *YKClassicWordmark(void) {
 @end
 
 static UIWindow *launchWindow;
+static YKLaunchView *splash;
 static CFTimeInterval launchStart;
 static constexpr double kLaunchDuration = 0.6;
 
 void YKShowLaunch(void) {
     launchWindow = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     UIViewController *root = [[[UIViewController alloc] init] autorelease];
-    YKLaunchView *splash = [[[YKLaunchView alloc] initWithFrame:launchWindow.bounds] autorelease];
-    root.view = splash;
-    launchWindow.windowLevel = UIWindowLevelNormal + 1;
+    splash = [[YKLaunchView alloc] initWithFrame:launchWindow.bounds];
+    [root.view addSubview:splash];
+    splash.frame = root.view.bounds;
     launchWindow.rootViewController = root;
     [launchWindow makeKeyAndVisible];
     [splash layoutIfNeeded];
-}
-
-void YKPlayLaunch(void) {
-    YKLaunchView *splash = (YKLaunchView *)launchWindow.rootViewController.view;
     launchStart = CACurrentMediaTime();
     [splash play];
     [CATransaction flush];
@@ -1183,10 +1192,9 @@ static double LaunchSpring(double seconds) {
 - (void)keyboardWillShow:(NSNotification *)notification;
 - (void)keyboardWillHide:(NSNotification *)notification;
 - (void)menuTapped:(id)sender;
-- (void)presentController:(UIViewController *)controller;
 - (void)dismissOverlays;
 - (void)showCommandMenu;
-- (void)openInNewTab:(const GURL &)url load:(BOOL)load;
+- (BOOL)isAudible;
 - (void)applyThemeToFindBar;
 - (void)applyThemeToSuggestions;
 - (void)setToolbarHidden:(BOOL)hidden animated:(BOOL)animated;
@@ -1265,6 +1273,8 @@ static double LaunchSpring(double seconds) {
     UIControl *_suggestionBackdrop;
     BOOL _keepSuggestions;
     UITableView *_suggestions;
+    NSOperationQueue *_suggestionQueue;
+    NSUInteger _suggestionRequest;
     NSArray *_suggestionPages;
     NSString *_suggestionText;
     UIView *_findBar;
@@ -1286,7 +1296,6 @@ static double LaunchSpring(double seconds) {
     BOOL _savePending;
     BOOL _saveFailureShown;
     BOOL _dragging;
-    BOOL _pendingNewTab;
     BOOL _previousRunInterrupted;
     int _noticeSerial;
     int _findRequest;
@@ -1303,7 +1312,8 @@ static double LaunchSpring(double seconds) {
     UIImageView *_edgeKey;
     YKDownloads *_downloads;
     YKDebugOverlay *_debugOverlay;
-    NSString *_pendingOpenURL;
+    GURL _pendingOpenURL;
+    YKTabDestination _pendingDestination;
     NSString *_pendingCommand;
     content::Shell *_lockedShell;
 }
@@ -1343,12 +1353,13 @@ static BOOL useHostWindow;
                    dispatch_get_main_queue(), ^{
                        [[YKStore shared] markRunStable];
                    });
-    _keyboardTop = [[UIScreen mainScreen] bounds].size.height;
-    _window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    // keep the window UIKit already rotated for a landscape launch
+    _window = launchWindow;
+    launchWindow = nil;
     _window.backgroundColor = _theme.background;
     _window.rootViewController = self;
-    [self view];
-    [_window makeKeyAndVisible];
+    splash.frame = self.view.bounds;
+    [self.view addSubview:splash];
     if (![YKStore shared].storageAvailable) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{
@@ -1379,9 +1390,10 @@ static BOOL useHostWindow;
     [_debugOverlay release];
     [_downloads release];
     [_window release];
+    [_suggestionQueue cancelAllOperations];
+    [_suggestionQueue release];
     [_suggestionPages release];
     [_suggestionText release];
-    [_pendingOpenURL release];
     [_pendingCommand release];
     [_signIn release];
     [_update release];
@@ -1585,7 +1597,8 @@ static BOOL useHostWindow;
     _addressField.font = BodyFont(16);
     _addressField.autocorrectionType = UITextAutocorrectionTypeNo;
     _addressField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    _addressField.keyboardType = UIKeyboardTypeURL;
+    _addressField.keyboardType = [UIViewController instancesRespondToSelector:NSSelectorFromString(@"topLayoutGuide")]
+        ? UIKeyboardTypeWebSearch : UIKeyboardTypeDefault;
     _addressField.returnKeyType = UIReturnKeyGo;
     _addressField.delegate = self;
     _addressField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
@@ -2027,7 +2040,7 @@ static BOOL useHostWindow;
     if (contents) {
         /* the override holds the desktop agent; the renderer-initiated
            navigation decides whether it is used */
-        SetTabUserAgent(contents, YES);
+        contents->SetUserAgentOverride(yoko::TabIdentity(true), false);
         contents->GetMutableRendererPrefs()->accept_languages = LanguageList();
         contents->SyncRendererPrefs();
     }
@@ -2100,24 +2113,23 @@ static BOOL useHostWindow;
     NSString *url = visible.is_valid() && !visible.is_empty() ? SysUTF8ToNSString(visible.spec()) : tab.url;
     NSString *name = title.empty() ? tab.title : SysUTF16ToNSString(title);
     content::NavigationController &controller = contents->GetController();
-    BOOL back = controller.CanGoBack();
-    BOOL forward = controller.CanGoForward();
-    BOOL loading = contents->IsLoading();
+    YKNavigation state;
+    state.back = controller.CanGoBack();
+    state.forward = controller.CanGoForward();
+    state.busy = contents->IsLoading();
     BOOL fullscreen = contents->IsFullscreen();
     content::NavigationEntry *entry = controller.GetVisibleEntry();
-    BOOL secure = NO;
     if (entry && entry == controller.GetLastCommittedEntry() && entry->GetURL() == visible &&
         entry->GetURL().SchemeIs(url::kHttpsScheme) &&
         entry->GetSSL().certificate &&
         entry->GetSSL().content_status == content::SSLStatus::NORMAL_CONTENT &&
         !net::IsCertStatusError(entry->GetSSL().cert_status)) {
-        secure = YES;
+        state.https = true;
     }
     // Chromium reports back, forward and stop separately for one navigation change
     BOOL urlChanged = url != tab.url && ![url isEqualToString:tab.url];
     BOOL titleChanged = name != tab.title && ![name isEqualToString:tab.title];
-    if (!urlChanged && !titleChanged && tab.canGoBack == back && tab.canGoForward == forward &&
-        tab.loading == loading && tab.fullscreen == fullscreen && tab.secure == secure)
+    if (!urlChanged && !titleChanged && tab.navigation == state && tab.fullscreen == fullscreen)
         return NO;
     if (urlChanged) {
         tab.previewData = nil;
@@ -2127,11 +2139,8 @@ static BOOL useHostWindow;
     }
     if (titleChanged)
         tab.title = name;
-    tab.canGoBack = back;
-    tab.canGoForward = forward;
-    tab.loading = loading;
+    tab.navigation = state;
     tab.fullscreen = fullscreen;
-    tab.secure = secure;
     return YES;
 }
 
@@ -2225,7 +2234,7 @@ static BOOL useHostWindow;
     NSString *host = HostOfURL(_selected.url);
     NSString *visit = nil;
     if (host && !_selected.withoutHistory) {
-        for (YKPage *page in [[YKStore shared] historyWithLimit:1000]) {
+        for (YKPage *page in [[YKStore shared] latestVisits:1000]) {
             if (![HostOfURL(page.url) isEqualToString:host])
                 continue;
             NSDateFormatter *formatter = [[[NSDateFormatter alloc] init] autorelease];
@@ -2332,11 +2341,8 @@ static BOOL useHostWindow;
     _selected.fromNtp = NO;
     _selected.url = @"";
     _selected.title = @"";
-    _selected.loading = NO;
+    _selected.navigation = YKNavigation{};
     _selected.progress = 0;
-    _selected.canGoBack = NO;
-    _selected.canGoForward = NO;
-    _selected.secure = NO;
     [self showSelected];
     [self tabsChanged];
 }
@@ -2395,9 +2401,11 @@ static BOOL useHostWindow;
     }
     tab.url = address;
     tab.title = @"";
-    tab.loading = YES;
+    YKNavigation pending = tab.navigation;
+    pending.busy = true;
+    pending.https = false;
+    tab.navigation = pending;
     tab.progress = 0;
-    tab.secure = NO;
     tab.fullscreen = NO;
     UIView *oldPage = tab.shell ? ViewForShell(tab.shell) : nil;
     if (oldPage && oldPage.superview == _content)
@@ -2413,10 +2421,19 @@ static BOOL useHostWindow;
     [self tabsChanged];
 }
 
-- (void)openInNewTab:(const GURL &)url load:(BOOL)load {
+- (void)openURL:(const GURL &)url destination:(YKTabDestination)destination {
     if (!url.is_valid())
         return;
-    if ([_tabs count] >= 64) {
+    if (!_restored) {
+        _pendingDestination = destination;
+        _pendingOpenURL = url;
+        return;
+    }
+    if (destination == YKTabDestination::Current) {
+        [self loadURL:url];
+        return;
+    }
+    if ([_tabs count] >= YK_STORE_TAB_LIMIT) {
         [self showNotice:YKText(@"The tab limit is reached")];
         return;
     }
@@ -2429,7 +2446,7 @@ static BOOL useHostWindow;
     if (index == NSNotFound || index > [_tabs count])
         index = [_tabs count];
     [_tabs insertObject:tab atIndex:index];
-    if (load) {
+    if (destination == YKTabDestination::Foreground) {
         [self selectTab:tab];
         [self loadURL:url];
     } else {
@@ -2438,15 +2455,8 @@ static BOOL useHostWindow;
     }
 }
 
-- (void)openInNewTab:(const GURL &)url {
-    [self openInNewTab:url load:NO];
-}
-
 - (void)openInNewTabAndSelect:(NSString *)text {
-    GURL url = URLForText(text);
-    if (!url.is_valid())
-        return;
-    [self openInNewTab:url load:YES];
+    [self openURL:URLForText(text) destination:YKTabDestination::Foreground];
 }
 
 - (void)newTab {
@@ -2569,7 +2579,7 @@ static BOOL useHostWindow;
     BOOL selected = tab == _selected;
     BOOL quiet = tab.withoutHistory;
     if (!quiet && !tab.ntp && [tab.url length])
-        [[YKStore shared] addClosedTab:tab.url title:tab.title];
+        [[YKStore shared] saveURL:tab.url title:tab.title inList:YKPagesRecent];
     if (tab.fullscreen && tab.shell && tab.shell->web_contents())
         tab.shell->web_contents()->ExitFullscreen(true);
     if (tab.shell)
@@ -2605,7 +2615,7 @@ static BOOL useHostWindow;
             continue;
         [self cancelSignInForTab:tab];
         if (!withoutHistory && !tab.ntp && [tab.url length])
-            [[YKStore shared] addClosedTab:tab.url title:tab.title];
+            [[YKStore shared] saveURL:tab.url title:tab.title inList:YKPagesRecent];
         if (tab.shell)
             [self closePageOf:tab];
         if (tab == _selected)
@@ -2763,9 +2773,9 @@ static BOOL useHostWindow;
         return;
     YKStore *store = [YKStore shared];
     if ([store isBookmarked:_selected.url]) {
-        [store removeBookmark:_selected.url];
+        [store removeURL:_selected.url from:YKPagesBookmarks];
         [self showNotice:YKText(@"Bookmark removed")];
-    } else if ([store addBookmark:_selected.url title:_selected.title]) {
+    } else if ([store saveURL:_selected.url title:_selected.title inList:YKPagesBookmarks]) {
         [self showNotice:YKText(@"Bookmark added")];
     } else {
         [self showNotice:YKText(@"The bookmark could not be saved")];
@@ -2826,13 +2836,12 @@ static BOOL useHostWindow;
 
 - (void)applyAdBlockSettings {
     YKStore *store = [YKStore shared];
-    yoko::AdBlock *blocker = yoko::AdBlock::Get();
     std::set<std::string> allowed;
-    for (NSString *host in [store hostsWithValue:NO keyAds:YES]) {
+    for (NSString *host in [store adBlockExceptions]) {
         if ([host length])
             allowed.insert(SysNSStringToUTF8(host));
     }
-    blocker->ApplySettings(store.adBlock, std::move(allowed));
+    yoko::SetFilterPolicy(store.adBlock, std::move(allowed));
 }
 
 - (void)applyToolbarSettings {
@@ -3005,15 +3014,35 @@ static BOOL useHostWindow;
     [_suggestionText release];
     _suggestionText = [text copy];
     [_suggestionPages release];
-    if (_selected.withoutHistory)
-        _suggestionPages = nil;
-    else if ([text length])
-        _suggestionPages = [[[YKStore shared] suggestionsForQuery:text limit:16] retain];
-    else
-        _suggestionPages = [[[YKStore shared] historyWithLimit:32] retain];
+    _suggestionPages = nil;
+    NSUInteger request = ++_suggestionRequest;
+    [_suggestionQueue cancelAllOperations];
     [_suggestions reloadData];
     [_suggestions setContentOffset:CGPointZero animated:NO];
     [self layoutInterface];
+    if (_selected.withoutHistory)
+        return;
+
+    // a history scan can hold the store lock while UIKit presents the keyboard
+    if (!_suggestionQueue) {
+        _suggestionQueue = [[NSOperationQueue alloc] init];
+        _suggestionQueue.maxConcurrentOperationCount = 1;
+    }
+    NSString *query = _suggestionText;
+    YKStore *store = [YKStore shared];
+    [_suggestionQueue addOperationWithBlock:^{
+        @autoreleasepool {
+            NSArray *pages = query.length ? [store suggestionsForQuery:query limit:16]
+                                          : [store latestVisits:32];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (request != _suggestionRequest || !_editing || _selected.withoutHistory)
+                    return;
+                _suggestionPages = [pages retain];
+                [_suggestions reloadData];
+                [self layoutInterface];
+            });
+        }
+    }];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -3314,9 +3343,8 @@ static BOOL useHostWindow;
     _downloads = [[YKDownloads alloc] initWithBrowser:self context:[self browserContext]];
     _restored = YES;
     [self selectTab:target];
-    UIWindow *launch = [launchWindow autorelease];
-    launchWindow = nil;
-    [_window makeKeyAndVisible];
+    UIView *launch = [splash autorelease];
+    splash = nil;
     BOOL reduced = YKReducedMotion();
     NSTimeInterval remaining = launchStart + kLaunchDuration - CACurrentMediaTime();
     launch.userInteractionEnabled = NO;
@@ -3324,22 +3352,12 @@ static BOOL useHostWindow;
                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
         launch.alpha = 0;
     } completion:^(BOOL finished) {
-        launch.hidden = YES;
+        [launch removeFromSuperview];
         [self applyStatusBar];
     }];
-    if ([_pendingOpenURL length] && !_pendingNewTab) {
-        GURL url(SysNSStringToUTF8(_pendingOpenURL));
-        [_pendingOpenURL release];
-        _pendingOpenURL = nil;
-        if (url.is_valid())
-            [self loadURL:url];
-    } else if ([_pendingOpenURL length] && _pendingNewTab) {
-        GURL url(SysNSStringToUTF8(_pendingOpenURL));
-        [_pendingOpenURL release];
-        _pendingOpenURL = nil;
-        _pendingNewTab = NO;
-        if (url.is_valid())
-            [self openInNewTab:url load:YES];
+    if (_pendingOpenURL.is_valid()) {
+        GURL requested = std::exchange(_pendingOpenURL, GURL());
+        [self openURL:requested destination:_pendingDestination];
     }
     if (_pendingCommand) {
         NSString *command = [_pendingCommand autorelease];
@@ -3354,6 +3372,9 @@ static BOOL useHostWindow;
 
 - (void)didEnterBackground {
     _backgrounded = YES;
+    [self endAddressEditing];
+    ++_suggestionRequest;
+    [_suggestionQueue cancelAllOperations];
 #if defined(__arm__) && !defined(__arm64__)
     _memoryTimer.Stop();
 #endif
@@ -3510,18 +3531,6 @@ static BOOL useHostWindow;
 
 #pragma mark - external URLs, presentation and notices
 
-- (void)openURL:(const GURL &)url {
-    if (!url.is_valid())
-        return;
-    if (!_restored) {
-        [_pendingOpenURL release];
-        _pendingOpenURL = [SysUTF8ToNSString(url.spec()) copy];
-        _pendingNewTab = NO;
-        return;
-    }
-    [self loadURL:url];
-}
-
 - (void)showNotice:(NSString *)text {
     if (![text length])
         return;
@@ -3555,7 +3564,10 @@ static BOOL useHostWindow;
         [self endAddressEditing];
 }
 
-- (void)presentController:(UIViewController *)controller {
+- (void)presentScreen:(UIViewController *)root {
+    if (!root)
+        return;
+    UINavigationController *controller = YKInNavigation(root, _theme);
     if (!controller)
         return;
     [self hideTabSwitcher];
@@ -3576,8 +3588,6 @@ static BOOL useHostWindow;
             ? UIModalPresentationFormSheet
             : UIModalPresentationFullScreen;
     void (^present)(void) = ^{
-        UIViewController *root = [controller isKindOfClass:[UINavigationController class]]
-            ? ((UINavigationController *)controller).topViewController : controller;
         BOOL custom = [root isKindOfClass:[YKScreenController class]] && ((YKScreenController *)root).settingsMotion;
         // a transition on the window also snapshots the rotated page behind the sheet
         if (_theme.isClassic || controller.modalPresentationStyle == UIModalPresentationFormSheet) {
@@ -3598,39 +3608,10 @@ static BOOL useHostWindow;
     }
 }
 
-// hi Ilya Mokhov, how far back in git history did you go before you found this? :D
-- (void)showHistory {
-    [self presentController:YKInNavigation(YKHistoryList(self), _theme)];
-}
-
-- (void)showBookmarks {
-    [self presentController:YKInNavigation(YKBookmarksList(self), _theme)];
-}
-
-- (void)showRecentTabs {
-    [self presentController:YKInNavigation(YKRecentTabsList(self), _theme)];
-}
-
-- (void)showSettings {
-    [self presentController:YKInNavigation(YKSettings(self), _theme)];
-}
-
-- (void)showClearBrowsingData {
-    [self presentController:YKInNavigation(YKClearBrowsingData(self), _theme)];
-}
-
-- (void)showAbout {
-    [self presentController:YKInNavigation(YKAbout(self), _theme)];
-}
-
-- (void)showLog {
-    [self presentController:YKInNavigation(YKLog(self), _theme)];
-}
-
 - (void)openRecentTab:(NSString *)url {
     if (![url length])
         return;
-    [[YKStore shared] removeClosedTab:url];
+    [[YKStore shared] removeURL:url from:YKPagesRecent];
     [self openInNewTabAndSelect:url];
 }
 
@@ -3983,8 +3964,8 @@ static BOOL useHostWindow;
         [self saveTabsNow];
     }
     if (history) {
-        [store clearHistory];
-        [store clearClosedTabs];
+        [store clearPagesIn:YKPagesHistory];
+        [store clearPagesIn:YKPagesRecent];
     }
     if (siteData || cache) {
         content::BrowserContext *context = [self browserContext];
@@ -4047,15 +4028,15 @@ static BOOL useHostWindow;
             _selected.shell->Stop();
     } else if ([name isEqualToString:@"downloads"]) {
         if (_downloads)
-            [self presentController:YKInNavigation([_downloads controller], _theme)];
+            [self presentScreen:[_downloads controller]];
         else
             [self showNotice:YKText(@"Could not read downloads")];
     } else if ([name isEqualToString:@"history"]) {
-        [self showHistory];
+        [self presentScreen:YKPageList(self, YKPagesHistory)];
     } else if ([name isEqualToString:@"bookmarks"]) {
-        [self showBookmarks];
+        [self presentScreen:YKPageList(self, YKPagesBookmarks)];
     } else if ([name isEqualToString:@"settings"]) {
-        [self showSettings];
+        [self presentScreen:YKSettings(self)];
     } else if ([name isEqualToString:@"find"]) {
         [self showFindBar];
     } else if ([name isEqualToString:@"bookmark"]) {
@@ -4067,13 +4048,13 @@ static BOOL useHostWindow;
     } else if ([name isEqualToString:@"address"]) {
         [self enterAddressEditing];
     } else if ([name isEqualToString:@"recent"]) {
-        [self showRecentTabs];
+        [self presentScreen:YKPageList(self, YKPagesRecent)];
     } else if ([name isEqualToString:@"cleardata"]) {
-        [self showClearBrowsingData];
+        [self presentScreen:YKClearBrowsingData(self)];
     } else if ([name isEqualToString:@"about"]) {
-        [self showAbout];
+        [self presentScreen:YKAbout(self)];
     } else if ([name isEqualToString:@"log"]) {
-        [self showLog];
+        [self presentScreen:YKLog(self)];
     } else if ([name isEqualToString:@"share"]) {
         [self shareFromView:self.view];
     } else if ([name isEqualToString:@"close"]) {

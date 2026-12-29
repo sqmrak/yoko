@@ -116,7 +116,8 @@ enum {
             break;
         case YKMenuOpenInNewTab:
             if (_params.link_url.is_valid())
-                [[YKBrowserController sharedController] openInNewTab:_params.link_url];
+                [[YKBrowserController sharedController] openURL:_params.link_url
+                                                 destination:YKTabDestination::Background];
             break;
         case YKMenuOpenLink:
             if (contents && _params.link_url.is_valid()) {

@@ -4,7 +4,6 @@
 
 #include <memory>
 
-#include "base/functional/bind.h"
 #if defined(__arm__) && !defined(__arm64__)
 #include "base/logging.h"
 #include "partition_alloc/page_allocator.h"
@@ -95,14 +94,10 @@ void ShellPlatformDelegate::Initialize(const gfx::Size &default_window_size) {
         LOG(WARNING) << "yoko: could not reserve " << reserve << " bytes for aligned mappings";
 #endif
     screen_ = std::make_unique<display::ScopedNativeScreen>();
-    std::string languages = yoko::AcceptLanguages();
-    base::i18n::SetICUDefaultLocale(languages.substr(0, languages.find(',')));
+    base::i18n::SetICUDefaultLocale(yoko::PreferredLanguage());
     platform_ = std::make_unique<PlatformData>();
     ScreenOrientationProvider::SetDelegate(platform_.get());
-    yoko::AdBlock::Get()->Load();
-    ShellContentBrowserClient::Get()
-        ->set_create_throttles_for_navigation_callback(
-            base::BindRepeating(&yoko::AdBlock::CheckSubframe));
+    yoko::InstallNavigationFilter(*ShellContentBrowserClient::Get());
     [YKBrowserController sharedController];
     yoko::LogMemory("start");
 }
@@ -208,14 +203,12 @@ bool ShellPlatformDelegate::IsFullscreenForTabOrPending(
     return tab != shell_data_map_.end() && tab->second.fullscreen;
 }
 
-void ShellPlatformDelegate::FindReply(content::Shell *shell,
-                                      int request_id,
-                                      int number_of_matches,
-                                      int active_match_ordinal) {
-    [[YKBrowserController sharedController] showMatch:active_match_ordinal
-                                                   of:number_of_matches
+void Shell::FindReply(WebContents *, int request_id, int count,
+                      const gfx::Rect &, int ordinal, bool) {
+    [[YKBrowserController sharedController] showMatch:ordinal
+                                                   of:count
                                               request:request_id
-                                             forShell:shell];
+                                             forShell:this];
 }
 
 }  // namespace content

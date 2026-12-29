@@ -6,6 +6,7 @@
 
 #ifdef __cplusplus
 class GURL;
+enum class YKTabDestination { Current, Foreground, Background };
 namespace content {
 class Shell;
 }
@@ -14,28 +15,22 @@ class Shell;
 @class YKSignIn;
 
 void YKShowLaunch(void);
-void YKPlayLaunch(void);
 
 /* one tab: its shell, its address and what its page has told the interface */
 @interface YKTab : NSObject
 
-#ifdef __cplusplus
-@property(nonatomic, assign) content::Shell *shell;
-#endif
+@property(nonatomic, readonly) BOOL hasPage;
 @property(nonatomic, copy) NSString *url;
 @property(nonatomic, copy) NSString *title;
 @property(nonatomic, assign) BOOL ntp;
 @property(nonatomic, assign) BOOL withoutHistory;
 @property(nonatomic, assign) NSUInteger groupID;
 @property(nonatomic, retain) UIImage *preview;
-@property(nonatomic, assign) BOOL fromNtp;
-@property(nonatomic, assign) BOOL loading;
-@property(nonatomic, assign) BOOL canGoBack;
-@property(nonatomic, assign) BOOL canGoForward;
-@property(nonatomic, assign) BOOL secure;
+@property(nonatomic, readonly) BOOL loading;
+@property(nonatomic, readonly) BOOL canGoBack;
+@property(nonatomic, readonly) BOOL canGoForward;
+@property(nonatomic, readonly) BOOL secure;
 @property(nonatomic, assign) double progress;
-@property(nonatomic, assign) NSTimeInterval lastShown;
-@property(nonatomic, assign) BOOL fullscreen;
 
 - (NSString *)displayTitle;
 + (UIImage *)iconForURL:(NSString *)url;
@@ -61,16 +56,14 @@ void YKPlayLaunch(void);
 - (void)updateShell:(content::Shell *)shell;
 - (void)setFullscreen:(BOOL)fullscreen forShell:(content::Shell *)shell;
 - (void)showMatch:(int)active of:(int)matches request:(int)request forShell:(content::Shell *)shell;
-- (void)openURL:(const GURL &)url;
-- (void)openInNewTab:(const GURL &)url;
-- (void)openInNewTabAndSelect:(NSString *)text;
-#endif
-
+- (void)openURL:(const GURL &)url destination:(YKTabDestination)destination;
 - (void)lockOrientations:(NSUInteger)orientations
                 forShell:(content::Shell *)shell;
+#endif
+
+- (void)openInNewTabAndSelect:(NSString *)text;
 - (void)didEnterBackground;
 - (void)didBecomeActive;
-- (BOOL)isAudible;
 - (void)discardBackgroundTabs;
 
 - (void)newTab;
@@ -88,15 +81,9 @@ void YKPlayLaunch(void);
 - (void)applyAdBlockSettings;
 - (void)showTabSwitcher;
 - (void)hideTabSwitcher;
-- (void)showHistory;
-- (void)showBookmarks;
-- (void)showSettings;
+- (void)presentScreen:(UIViewController *)root;
 - (BOOL)beginSignIn:(YKSignIn *)request;
 - (void)checkForUpdates;
-- (void)showRecentTabs;
-- (void)showClearBrowsingData;
-- (void)showAbout;
-- (void)showLog;
 - (void)openRecentTab:(NSString *)url;
 - (void)showNotice:(NSString *)text;
 

@@ -49,4 +49,6 @@ void YKEnter(UIView *view, CGFloat offset);
    destructive:(BOOL)destructive completion:(void (^)(NSInteger))completion;
 @end
 
+UINavigationController *YKInNavigation(UIViewController *root, YKTheme *theme);
+
 #endif
