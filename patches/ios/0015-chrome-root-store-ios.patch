@@ -31,3 +31,91 @@ diff --git a/net/cert/internal/system_trust_store.cc b/net/cert/internal/system_
  #endif
  
  }  // namespace net
+diff --git a/net/cert/cert_verify_proc_ios.cc b/net/cert/cert_verify_proc_ios.cc
+--- a/net/cert/cert_verify_proc_ios.cc
++++ b/net/cert/cert_verify_proc_ios.cc
+@@ -6,4 +6,5 @@
+
+ #include <CommonCrypto/CommonDigest.h>
++#include <dlfcn.h>
+
+ #include <string_view>
+@@ -152,4 +153,5 @@
+                                 ScopedCFTypeRef<SecTrustRef>* trust_ref,
+                                 ScopedCFTypeRef<CFArrayRef>* verified_chain,
++                                SecTrustResultType* evaluation,
+                                 bool* is_trusted,
+                                 ScopedCFTypeRef<CFErrorRef>* trust_error) {
+@@ -166,6 +168,9 @@
+   }
+
+-  if (ocsp_response_ref) {
+-    status = SecTrustSetOCSPResponse(tmp_trust.get(), ocsp_response_ref);
++  // iOS 5 has no API for attaching a stapled response
++  static const auto attach_ocsp = reinterpret_cast<decltype(&SecTrustSetOCSPResponse)>(
++      dlsym(RTLD_DEFAULT, "SecTrustSetOCSPResponse"));
++  if (ocsp_response_ref && attach_ocsp) {
++    status = attach_ocsp(tmp_trust.get(), ocsp_response_ref);
+     if (status)
+       return NetErrorFromOSStatus(status);
+@@ -188,9 +193,8 @@
+   } else {
+ #if !defined(__IPHONE_12_0) || __IPHONE_OS_VERSION_MIN_REQUIRED < __IPHONE_12_0
+-    SecTrustResultType tmp_trust_result;
+-    status = SecTrustEvaluate(tmp_trust.get(), &tmp_trust_result);
++    status = SecTrustEvaluate(tmp_trust.get(), evaluation);
+     if (status)
+       return NetErrorFromOSStatus(status);
+-    switch (tmp_trust_result) {
++    switch (*evaluation) {
+       case kSecTrustResultUnspecified:
+       case kSecTrustResultProceed:
+@@ -207,5 +211,27 @@
+   trust_ref->swap(tmp_trust);
+   trust_error->swap(tmp_error);
+-  verified_chain->reset(SecTrustCopyCertificateChain(trust_ref->get()));
++  static const auto copy_chain = reinterpret_cast<decltype(&SecTrustCopyCertificateChain)>(
++      dlsym(RTLD_DEFAULT, "SecTrustCopyCertificateChain"));
++  if (copy_chain) {
++    verified_chain->reset(copy_chain(trust_ref->get()));
++  } else {
++    // older Security returns borrowed certificates from the evaluated trust
++    const CFIndex count = SecTrustGetCertificateCount(trust_ref->get());
++    if (count <= 0)
++      return ERR_FAILED;
++    ScopedCFTypeRef<CFMutableArrayRef> chain(
++        CFArrayCreateMutable(nullptr, count, &kCFTypeArrayCallBacks));
++    if (!chain)
++      return ERR_FAILED;
++    for (CFIndex i = 0; i < count; ++i) {
++      auto cert = SecTrustGetCertificateAtIndex(trust_ref->get(), i);
++      if (!cert)
++        return ERR_FAILED;
++      CFArrayAppendValue(chain.get(), cert);
++    }
++    verified_chain->reset(chain.release());
++  }
++  if (!verified_chain->get())
++    return ERR_FAILED;
+   *is_trusted = tmp_is_trusted;
+   return OK;
+@@ -425,7 +451,9 @@
+   ScopedCFTypeRef<CFErrorRef> trust_error;
+
++  SecTrustResultType trust_result = kSecTrustResultInvalid;
+   int err = BuildAndEvaluateSecTrustRef(
+       cert_array.get(), trust_policy.get(), ocsp_response_ref.get(),
+-      sct_array_ref.get(), &trust_ref, &final_chain, &is_trusted, &trust_error);
++      sct_array_ref.get(), &trust_ref, &final_chain, &trust_result, &is_trusted,
++      &trust_error);
+   if (err)
+     return err;
+@@ -442,8 +470,4 @@
+     } else {
+ #if !defined(__IPHONE_12_0) || __IPHONE_OS_VERSION_MIN_REQUIRED < __IPHONE_12_0
+-      SecTrustResultType trust_result = kSecTrustResultInvalid;
+-      OSStatus status = SecTrustGetTrustResult(trust_ref.get(), &trust_result);
+-      if (status)
+-        return NetErrorFromOSStatus(status);
+       switch (trust_result) {
+         case kSecTrustResultUnspecified:
