@@ -3,7 +3,7 @@
 73ddda40e3d8d9bc9ca8e694c84039c1a389c34643994c70ad7ad090b1072e5b  0003-v8-ios-armv7-and-jit-region.patch
 ebd896aee44bde1abf3c018cce96808733170c4a49e48cfd565327d3d58941b2  0004-allocator-and-address-space-ios.patch
 6e29c19cb6c5b53f719ada203b11f3a740c2845a9bc154f32e3609d9ae57863a  0005-mojo-net-and-cpu-features-ios.patch
-35c3e659209a182eb51cb3a7fa3c669543b6b3104104a79fca00734dc1efa010  0006-content-shell-yoko-hooks.patch
+db6184f2e0ac0664bdb0d07ef0340086686a9a3a83c94d8ae6edd4eb6ee411dd  0006-content-shell-yoko-hooks.patch
 1a9fa4b66e36e489da750d869dd681eee38676bc011694ec1aceb886a1d15eb2  0007-viz-software-output-core-animation.patch
 6eb92964ff8a83d6d57cf98f3623d06594457af1835363a27eda9f59791b135f  0008-media-h264-only-and-videotoolbox-guards.patch
 68e0fa9c01ef08cdac6f009a78d91c60bc4905778f4c4e1bc6082b02d968fea7  0009-fonts-coretext-and-icu-time-zone.patch

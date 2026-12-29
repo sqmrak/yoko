@@ -55,94 +55,34 @@ diff --git a/content/shell/browser/shell.h b/content/shell/browser/shell.h
    JavaScriptDialogManager* GetJavaScriptDialogManager(
        WebContents* source) override;
  #if BUILDFLAG(IS_MAC)
-diff --git a/content/shell/browser/shell.cc b/content/shell/browser/shell.cc
---- a/content/shell/browser/shell.cc
-+++ b/content/shell/browser/shell.cc
-@@ -641,6 +641,17 @@
-     g_platform->SetAddressBarURL(this, source->GetVisibleURL());
- }
- 
-+#if BUILDFLAG(IS_IOS)
-+void Shell::FindReply(WebContents* web_contents,
-+                      int request_id,
-+                      int number_of_matches,
-+                      const gfx::Rect& selection_rect,
-+                      int active_match_ordinal,
-+                      bool final_update) {
-+  g_platform->FindReply(this, request_id, number_of_matches, active_match_ordinal);
-+}
-+#endif
-+
- JavaScriptDialogManager* Shell::GetJavaScriptDialogManager(
-     WebContents* source) {
-   if (!dialog_manager_)
-diff --git a/content/shell/browser/shell_platform_delegate.h b/content/shell/browser/shell_platform_delegate.h
---- a/content/shell/browser/shell_platform_delegate.h
-+++ b/content/shell/browser/shell_platform_delegate.h
-@@ -77,6 +77,14 @@
-   // Updates the url in the url bar.
-   virtual void SetAddressBarURL(Shell* shell, const GURL& url);
- 
-+#if BUILDFLAG(IS_IOS)
-+  // Receives find-in-page results for the platform's own UI.
-+  virtual void FindReply(Shell* shell,
-+                         int request_id,
-+                         int number_of_matches,
-+                         int active_match_ordinal);
-+#endif
-+
-   // Sets whether the spinner is spinning.
-   virtual void SetIsLoading(Shell* shell, bool loading);
- 
 diff --git a/content/shell/browser/shell_content_browser_client.h b/content/shell/browser/shell_content_browser_client.h
 --- a/content/shell/browser/shell_content_browser_client.h
 +++ b/content/shell/browser/shell_content_browser_client.h
-@@ -92,6 +92,20 @@
+@@ -92,6 +92,16 @@
    void OverrideWebPreferences(WebContents* web_contents,
                                SiteInstance& main_frame_site,
                                blink::web_pref::WebPreferences* prefs) override;
++#if BUILDFLAG(IS_IOS)
 +  bool CanCreateWindow(
-+      RenderFrameHost* opener,
-+      const GURL& opener_url,
-+      const GURL& opener_top_level_frame_url,
-+      const url::Origin& source_origin,
-+      content::mojom::WindowContainerType container_type,
-+      const GURL& target_url,
-+      const Referrer& referrer,
-+      const std::string& frame_name,
-+      WindowOpenDisposition disposition,
-+      const blink::mojom::WindowFeatures& features,
-+      bool user_gesture,
-+      bool opener_suppressed,
-+      bool* no_javascript_access) override;
++      RenderFrameHost*, const GURL&, const GURL&, const url::Origin&,
++      mojom::WindowContainerType, const GURL&, const Referrer&,
++      const std::string&, WindowOpenDisposition,
++      const blink::mojom::WindowFeatures&, bool, bool, bool*) override;
++  void AllowCertificateError(
++      WebContents*, int, const net::SSLInfo&, const GURL&, bool, bool,
++      base::OnceCallback<void(CertificateRequestResultType)>) override;
++#endif
    std::unique_ptr<content::DevToolsManagerDelegate>
    CreateDevToolsManagerDelegate() override;
    void ExposeInterfacesToRenderer(
-@@ -164,6 +178,15 @@
-   void OnWebContentsCreated(WebContents* web_contents) override;
- 
-   void CreateFeatureListAndFieldTrials();
-+  void AllowCertificateError(
-+      WebContents* web_contents,
-+      int cert_error,
-+      const net::SSLInfo& ssl_info,
-+      const GURL& request_url,
-+      bool is_primary_main_frame_request,
-+      bool strict_enforcement,
-+      base::OnceCallback<void(CertificateRequestResultType)> callback)
-+      override;
- 
-   ShellBrowserContext* browser_context();
-   ShellBrowserContext* off_the_record_browser_context();
 diff --git a/content/shell/browser/shell_content_browser_client.cc b/content/shell/browser/shell_content_browser_client.cc
 --- a/content/shell/browser/shell_content_browser_client.cc
 +++ b/content/shell/browser/shell_content_browser_client.cc
-@@ -132,6 +132,13 @@
+@@ -132,6 +132,12 @@
  #include "content/shell/browser/bluetooth/shell_bluetooth_delegate_impl_client.h"
  #endif
  
 +#if BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)
-+#include "yoko_ios/shell/yk_error_page.h"
 +#include "yoko_ios/shell/yk_identity.h"
 +#include "yoko_ios/shell/yk_site_settings.h"
 +#include "yoko_ios/shell/yk_strings.h"
@@ -151,7 +91,7 @@ diff --git a/content/shell/browser/shell_content_browser_client.cc b/content/she
  #if BUILDFLAG(IS_WIN)
  #include "media/mojo/mojom/media_foundation_preferences.mojom.h"
  #include "media/mojo/services/media_foundation_preferences.h"
-@@ -306,7 +313,11 @@
+@@ -306,7 +312,11 @@
  }  // namespace
  
  std::string GetShellLanguage() {
@@ -163,58 +103,19 @@ diff --git a/content/shell/browser/shell_content_browser_client.cc b/content/she
  }
  
  blink::UserAgentMetadata GetShellUserAgentMetadata() {
-@@ -576,6 +587,50 @@
+@@ -576,6 +586,11 @@
      prefs->in_forced_colors = false;
      prefs->preferred_contrast = blink::mojom::PreferredContrast::kNoPreference;
    }
 +
 +#if BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)
-+  yoko::OverrideWebPreferences(prefs);
++  if (prefs)
++    yoko::CurrentPageSettings().ApplyTo(*prefs);
 +#endif
-+}
-+
-+bool ShellContentBrowserClient::CanCreateWindow(
-+    RenderFrameHost* opener,
-+    const GURL& opener_url,
-+    const GURL& opener_top_level_frame_url,
-+    const url::Origin& source_origin,
-+    content::mojom::WindowContainerType container_type,
-+    const GURL& target_url,
-+    const Referrer& referrer,
-+    const std::string& frame_name,
-+    WindowOpenDisposition disposition,
-+    const blink::mojom::WindowFeatures& features,
-+    bool user_gesture,
-+    bool opener_suppressed,
-+    bool* no_javascript_access) {
-+  *no_javascript_access = false;
-+#if BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)
-+  return yoko::CanCreateWindow(user_gesture);
-+#else
-+  return true;
-+#endif
-+}
-+
-+void ShellContentBrowserClient::AllowCertificateError(
-+    WebContents* web_contents,
-+    int cert_error,
-+    const net::SSLInfo& ssl_info,
-+    const GURL& request_url,
-+    bool is_primary_main_frame_request,
-+    bool strict_enforcement,
-+    base::OnceCallback<void(CertificateRequestResultType)> callback) {
-+#if BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)
-+  if (is_primary_main_frame_request) {
-+    yoko::AllowCertificateError(cert_error, request_url, strict_enforcement,
-+                                std::move(callback));
-+    return;
-+  }
-+#endif
-+  std::move(callback).Run(CERTIFICATE_REQUEST_RESULT_TYPE_DENY);
  }
  
  std::unique_ptr<content::DevToolsManagerDelegate>
-@@ -706,6 +761,9 @@
+@@ -706,6 +721,9 @@
  }
  
  std::string ShellContentBrowserClient::GetUserAgent() {
@@ -224,7 +125,7 @@ diff --git a/content/shell/browser/shell_content_browser_client.cc b/content/she
    const auto custom_ua = embedder_support::GetUserAgentFromCommandLine();
    if (custom_ua.has_value()) {
      return custom_ua.value();
-@@ -721,10 +779,15 @@
+@@ -721,10 +739,15 @@
  #endif
  
    return embedder_support::BuildUnifiedPlatformUserAgentFromProduct(product);
@@ -290,29 +191,34 @@ diff --git a/content/shell/renderer/shell_content_renderer_client.cc b/content/s
  }
  
  bool ShellContentRendererClient::OverrideCreatePlugin(
-@@ -355,6 +363,12 @@
-     content::mojom::AlternativeErrorPageOverrideInfoPtr
+@@ -356,4 +364,9 @@
          alternative_error_page_info,
      std::string* error_html) {
-+#if BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)
-+  if (error_html) {
-+    yoko::MakeErrorPage(error, error_html);
++#if defined(YOKO_IOS_UI)
++  if (!error_html)
 +    return;
-+  }
-+#endif
++  *error_html = yoko::NetworkErrorPage(error);
++#else
    if (error_html && error_html->empty()) {
      *error_html =
-         "<head><title>Error</title></head><body>Could not load the requested "
-@@ -374,6 +388,12 @@
-     content::mojom::AlternativeErrorPageOverrideInfoPtr
+@@ -365,4 +378,5 @@
+         "</body>";
+   }
++#endif
+ }
+
+@@ -375,4 +389,9 @@
          alternative_error_page_info,
      std::string* error_html) {
-+#if BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)
-+  if (error_html) {
-+    yoko::MakeHttpErrorPage(GURL(error.url()), http_status, error_html);
++#if defined(YOKO_IOS_UI)
++  if (!error_html)
 +    return;
-+  }
-+#endif
++  *error_html = yoko::HttpErrorPage(GURL(error.url()), http_status);
++#else
    if (error_html) {
      *error_html =
-         "<head><title>Error</title></head><body>Server returned HTTP status " +
+@@ -380,3 +399,4 @@
+         base::NumberToString(http_status) + "</body>";
+   }
++#endif
+ }

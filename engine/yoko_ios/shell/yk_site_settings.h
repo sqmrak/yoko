@@ -7,8 +7,15 @@ struct WebPreferences;
 
 namespace yoko {
 
-void OverrideWebPreferences(blink::web_pref::WebPreferences *preferences);
-bool CanCreateWindow(bool user_gesture);
+struct PageSettings {
+    bool dark;
+    bool scripting;
+    bool images;
+
+    void ApplyTo(blink::web_pref::WebPreferences &page) const;
+};
+
+PageSettings CurrentPageSettings();
 
 }  // namespace yoko
 

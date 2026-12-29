@@ -128,9 +128,7 @@ std::string ErrorBody(int reason, const GURL &url) {
 
 }  // namespace
 
-void MakeErrorPage(const blink::WebURLError &error, std::string *html) {
-    if (!html)
-        return;
+std::string NetworkErrorPage(const blink::WebURLError &error) {
     GURL url(error.url());
     int reason = error.reason();
     if (net::IsCertificateError(reason)) {
@@ -152,21 +150,18 @@ void MakeErrorPage(const blink::WebURLError &error, std::string *html) {
             body += "</button>";
             body += "</div>";
         }
-        *html = RenderPage(url, Localized("Your connection is not private"),
+        return RenderPage(url, Localized("Your connection is not private"),
                            body, net::ErrorToShortString(reason), "", true);
-        return;
     }
     std::string buttons =
         "<button class=\"primary\" onclick=\"location.reload()\">" +
         base::EscapeForHTML(Localized("Reload")) + "</button>";
     std::string body = ErrorBody(reason, url);
-    *html = RenderPage(url, ErrorHeading(reason), body,
+    return RenderPage(url, ErrorHeading(reason), body,
                        net::ErrorToShortString(reason), buttons, false);
 }
 
-void MakeHttpErrorPage(const GURL &url, int status, std::string *html) {
-    if (!html)
-        return;
+std::string HttpErrorPage(const GURL &url, int status) {
     std::string heading = Localized("This page isn't working");
     std::string body = Paragraph(url.host().empty()
         ? Localized("The site returned an error.")
@@ -175,25 +170,7 @@ void MakeHttpErrorPage(const GURL &url, int status, std::string *html) {
     std::string buttons =
         "<button class=\"primary\" onclick=\"location.reload()\">" +
         base::EscapeForHTML(Localized("Reload")) + "</button>";
-    *html = RenderPage(url, heading, body, code, buttons, false);
-}
-
-void AllowCertificateError(
-    int error,
-    const GURL &url,
-    bool strict_enforcement,
-    base::OnceCallback<void(content::CertificateRequestResultType)> callback) {
-    NSString *host = base::SysUTF8ToNSString(url.host());
-    BOOL allow = !strict_enforcement && host &&
-        [[YKStore shared] certificateTrustedForHost:host];
-    if (allow) {
-        LOG(WARNING) << "yoko: certificate error "
-                     << net::ErrorToShortString(error)
-                     << " passed for " << url.host();
-    }
-    std::move(callback).Run(
-        allow ? content::CERTIFICATE_REQUEST_RESULT_TYPE_CONTINUE
-              : content::CERTIFICATE_REQUEST_RESULT_TYPE_DENY);
+    return RenderPage(url, heading, body, code, buttons, false);
 }
 
 bool AllowCertificateErrorsFor(const GURL &url, bool forever) {
