@@ -40,11 +40,6 @@ namespace yoko {
 
 namespace {
 
-NSString* FirstSystemLanguage() {
-    NSArray* languages = [NSLocale preferredLanguages];
-    return [languages count] ? [languages objectAtIndex:0] : @"en";
-}
-
 void AppendLanguage(NSMutableArray* list, NSMutableSet* seen, NSString* tag) {
     if (![tag length] || [seen containsObject:tag])
         return;
@@ -56,7 +51,9 @@ void AppendLanguage(NSMutableArray* list, NSMutableSet* seen, NSString* tag) {
 
 std::string PreferredLanguage() {
     @autoreleasepool {
-        return [FirstSystemLanguage() UTF8String];
+        NSArray* languages = [NSLocale preferredLanguages];
+        NSString* language = languages.count ? [languages objectAtIndex:0] : nil;
+        return language.length ? [language UTF8String] : "en-US";
     }
 }
 
