@@ -356,12 +356,15 @@ int YokoRun(int argc, char **argv, bool interpreter_only, YokoEntry entry) {
     switches.push_back("--disable-lcd-text");
     switches.push_back(std::string("--user-data-dir=") + data + "/profile");
     switches.push_back(std::string("--enable-features=") + kEnabledFeatures);
-    switches.push_back(std::string("--disable-features=") + kDisabledFeatures);
     switches.push_back("--disable-back-forward-cache");
 
+    std::string disabled_features = kDisabledFeatures;
     const uint64_t memory = PhysicalBytes();
     const unsigned cores = ActiveCores();
 #if defined(__arm__) && !defined(__arm64__)
+    // streaming keeps parser jobs alive alongside incoming scripts on small armv7 systems
+    if (yk_small_address_space(memory))
+        disabled_features += ",ScriptStreaming";
     const bool limit_sgx = yk_limit_sgx_memory(kCFCoreFoundationVersionNumber,
                                               kCFCoreFoundationVersionNumber_iOS_6_0,
                                               kCFCoreFoundationVersionNumber_iOS_7_0);
@@ -370,6 +373,7 @@ int YokoRun(int argc, char **argv, bool interpreter_only, YokoEntry entry) {
     const size_t pool_mb = partition_alloc::internal::PartitionAddressSpace::CorePoolSize() >> 20;
     const auto budget = yk_arm64_page_budget(memory, cores, pool_mb);
 #endif
+    switches.push_back("--disable-features=" + disabled_features);
     AppendPageSwitches(switches, budget, Exists(data + "/nogpu"));
     switches.push_back("--disable-blink-features=AdInterestGroupAPI,Fledge");
     if (!IsPad())
