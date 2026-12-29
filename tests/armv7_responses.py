@@ -12,7 +12,14 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/webfont.ttf":
             data = (Path(__file__).resolve().parents[1] / "app/JetBrainsMono-Regular.ttf").read_bytes()
             kind = "font/ttf"
-        elif url.path not in ("/armv7-responses.html", "/font-frames.html", "/armv7-input.html", "/rendering.html"):
+        elif url.path == "/chunk.js":
+            index = url.query
+            if not index.isascii() or not index.isdigit() or len(index) > 3 or int(index) >= 312:
+                self.send_error(400)
+                return
+            data = (f"chunks[{int(index)}]++;/*" + "x" * 32768 + "*/").encode()
+            kind = "application/javascript"
+        elif url.path not in ("/landscape.html", "/armv7-responses.html", "/font-frames.html", "/armv7-input.html", "/rendering.html"):
             self.send_error(404)
             return
         elif url.query.startswith("stream="):

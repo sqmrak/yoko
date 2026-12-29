@@ -33,7 +33,8 @@ run `python3 -B tests/armv7_responses.py` and forward port 49377 from the
 device with `ssh -N -R 127.0.0.1:49377:127.0.0.1:49377 HOST`. open
 `http://127.0.0.1:49377/armv7-responses.html` in Yoko. four rounds of
 eight requests check every byte across ring buffer boundaries. each
-response is one byte longer than 512 KiB. the server logs `?result=pass`
+response is one byte longer than 512 KiB. the page then loads 312 scripts
+and checks that each ran once. the server logs `?result=pass`
 when all requests finish. open `/font-frames.html` on the same server to
 check mixed-case font names, fallback, advancing frame timestamps and
 scrolling. on armv7 compare the mapped font bytes before and after the

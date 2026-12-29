@@ -16,11 +16,24 @@ async function checkResponse(index) {
             throw Error("wrong byte at " + i);
     }
 }
+const chunks = new Uint16Array(312);
+function loadChunk(index) {
+    return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "chunk.js?" + index;
+        script.onload = resolve;
+        script.onerror = () => reject(Error("failed script " + index));
+        document.head.appendChild(script);
+    });
+}
 async function run() {
     const result = document.getElementById("result");
     try {
         for (let round = 0; round < 4; round++)
             await Promise.all(Array.from({length: 8}, (_, i) => checkResponse(round * 8 + i)));
+        await Promise.all(Array.from(chunks, (_, i) => loadChunk(i)));
+        if (chunks.some(count => count !== 1))
+            throw Error("missing or repeated script");
         result.textContent = "pass";
     } catch (error) {
         result.textContent = String(error);
