@@ -14,18 +14,20 @@ diff --git a/components/input/input_router_config_helper.cc b/components/input/i
 diff --git a/base/time/time_apple.mm b/base/time/time_apple.mm
 --- a/base/time/time_apple.mm
 +++ b/base/time/time_apple.mm
-@@ -49,6 +49,11 @@
+@@ -49,9 +49,13 @@
                                  base::Time::kNanosecondsPerMicrosecond);
    }
  
-+  // a 24 MHz clock advances exactly 24 ticks per microsecond
-+  if (timebase_info->numer == 125 && timebase_info->denom == 3) {
-+    return static_cast<int64_t>(mach_time / 24);
-+  }
-+
    uint64_t microseconds = 0;
    const uint64_t divisor =
        timebase_info->denom * base::Time::kNanosecondsPerMicrosecond;
++  // mach_timebase_info need not reduce the ratio for a 24 MHz clock
++  constexpr uint64_t ticks_per_us = 24;
++  if (divisor == ticks_per_us * timebase_info->numer)
++    return static_cast<int64_t>(mach_time / ticks_per_us);
+
+   // Microseconds is mach_time * timebase.numer /
+   // (timebase.denom * kNanosecondsPerMicrosecond). Divide first to reduce
 diff --git a/base/task/thread_pool/thread_pool_impl.cc b/base/task/thread_pool/thread_pool_impl.cc
 --- a/base/task/thread_pool/thread_pool_impl.cc
 +++ b/base/task/thread_pool/thread_pool_impl.cc
@@ -143,15 +145,16 @@ diff --git a/components/viz/common/frame_sinks/external_begin_frame_source_ios.m
 -                   GetMachTimeFromSeconds(displayLink.timestamp)));
 +                   GetMachTimeFromSeconds(timestamp)));
  
-   // iOS 5 through 9 expose the current timestamp and frame interval
-   // but do not implement targetTimestamp
+   CFTimeInterval target = 0;
+   if ([displayLink respondsToSelector:@selector(targetTimestamp)])
 @@ -177,7 +184,7 @@
-   if ([displayLink respondsToSelector:@selector(targetTimestamp)]) {
-     target = displayLink.targetTimestamp;
-   } else {
--    target = displayLink.timestamp +
-+    target = timestamp +
-              displayLink.duration * displayLink.frameInterval;
+     target = [displayLink targetTimestamp];
+-  if (target <= displayLink.timestamp) {
++  if (target <= timestamp) {
+     const auto ticks = std::max<NSInteger>(1, displayLink.frameInterval);
+     const double period = displayLink.duration;
+-    target = displayLink.timestamp + ticks * (period > 0 ? period : 1.0 / 60);
++    target = timestamp + ticks * (period > 0 ? period : 1.0 / 60);
    }
    const base::TimeTicks next_vsync_time = base::TimeTicks::FromMachAbsoluteTime(
 @@ -196,6 +203,7 @@

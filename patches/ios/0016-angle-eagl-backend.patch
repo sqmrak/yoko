@@ -62,20 +62,17 @@ diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h b/thi
 new file mode 100644
 --- /dev/null
 +++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,63 @@
 +//
 +// Copyright 2026 The ANGLE Project Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +//
 +
-+// DisplayEAGL.h: EAGL display for iOS' OpenGL ES.
-+
 +#ifndef LIBANGLE_RENDERER_GL_EAGL_DISPLAYEAGL_H_
 +#define LIBANGLE_RENDERER_GL_EAGL_DISPLAYEAGL_H_
 +
-+#include <mutex>
-+
++#include <memory>
 +#include "libANGLE/renderer/gl/DisplayGL.h"
 +
 +namespace rx
@@ -86,367 +83,363 @@ new file mode 100644
 +  public:
 +    explicit DisplayEAGL(const egl::DisplayState &state);
 +    ~DisplayEAGL() override;
-+
-+    egl::Error initialize(egl::Display *display) override;
++    RendererGL *getRenderer() const override;
++    egl::Error initialize(egl::Display *) override;
 +    void terminate() override;
 +    egl::Error prepareForCall() override;
 +    egl::Error releaseThread() override;
 +
-+    ContextImpl *createContext(const gl::State &, gl::ErrorSet *, const egl::Config *,
-+                               const gl::Context *, const egl::AttributeMap &) override;
-+    SurfaceImpl *createWindowSurface(const egl::SurfaceState &, EGLNativeWindowType,
-+                                     const egl::AttributeMap &) override;
-+    SurfaceImpl *createPixmapSurface(const egl::SurfaceState &, NativePixmapType,
-+                                     const egl::AttributeMap &) override;
-+    SurfaceImpl *createPbufferSurface(const egl::SurfaceState &,
-+                                      const egl::AttributeMap &) override;
-+    egl::Error validateClientBuffer(const egl::Config *config,
-+                                    EGLenum type,
-+                                    EGLClientBuffer buffer,
-+                                    const egl::AttributeMap &attrs) const override;
-+    SurfaceImpl *createPbufferFromClientBuffer(const egl::SurfaceState &state,
-+                                               EGLenum type,
-+                                               EGLClientBuffer buffer,
-+                                               const egl::AttributeMap &attrs) override;
-+    egl::ConfigSet generateConfigs() override;
++  private:
++    struct Device;
++    std::unique_ptr<Device> mDevice;
 +
 +    bool testDeviceLost() override;
-+    egl::Error restoreLostDevice(const egl::Display *display) override;
-+
-+    bool isValidNativeWindow(EGLNativeWindowType window) const override;
-+
-+    egl::Error waitClient(const gl::Context *context) override;
-+    egl::Error waitNative(const gl::Context *context, EGLint engine) override;
-+
++    egl::Error restoreLostDevice(const egl::Display *) override;
++    egl::Error waitClient(const gl::Context *) override;
++    egl::Error waitNative(const gl::Context *, EGLint) override;
++    egl::Error makeCurrentSurfaceless(gl::Context *) override { return prepareForCall(); }
 +    gl::Version getMaxSupportedESVersion() const override;
++    egl::ConfigSet generateConfigs() override;
++    void generateCaps(egl::Caps *) const override;
++    void generateExtensions(egl::DisplayExtensions *) const override;
++    void initializeFrontendFeatures(angle::FrontendFeatures *) const override;
++    void populateFeatureList(angle::FeatureList *) override;
 +
-+    void initializeFrontendFeatures(angle::FrontendFeatures *features) const override;
-+    void populateFeatureList(angle::FeatureList *features) override;
-+
-+    RendererGL *getRenderer() const override;
-+
-+  private:
-+    egl::Error makeCurrentSurfaceless(gl::Context *context) override;
-+
-+    void generateExtensions(egl::DisplayExtensions *outExtensions) const override;
-+    void generateCaps(egl::Caps *outCaps) const override;
-+
-+    std::shared_ptr<RendererGL> mRenderer;
-+    void *mContext = nullptr;
-+    std::mutex mThreadsLock;
++    ContextImpl *createContext(const gl::State &, gl::ErrorSet *, const egl::Config *,
++                               const gl::Context *, const egl::AttributeMap &) override;
++    bool isValidNativeWindow(EGLNativeWindowType) const override;
++    SurfaceImpl *createWindowSurface(const egl::SurfaceState &, EGLNativeWindowType,
++                                     const egl::AttributeMap &) override;
++    SurfaceImpl *createPbufferSurface(const egl::SurfaceState &, const egl::AttributeMap &) override;
++    egl::Error validateClientBuffer(const egl::Config *, EGLenum, EGLClientBuffer,
++                                    const egl::AttributeMap &) const override;
++    SurfaceImpl *createPbufferFromClientBuffer(const egl::SurfaceState &, EGLenum,
++                                              EGLClientBuffer, const egl::AttributeMap &) override;
++    SurfaceImpl *createPixmapSurface(const egl::SurfaceState &, NativePixmapType,
++                                    const egl::AttributeMap &) override
++    {
++        // EAGL has no native pixmaps and no config advertises EGL_PIXMAP_BIT
++        return nullptr;
++    }
 +};
 +
 +}  // namespace rx
 +
-+#endif  // LIBANGLE_RENDERER_GL_EAGL_DISPLAYEAGL_H_
++#endif
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
 new file mode 100644
 --- /dev/null
 +++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/DisplayEAGL.mm
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,312 @@
 +//
 +// Copyright 2026 The ANGLE Project Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +//
 +
-+// DisplayEAGL.mm: EAGL display for iOS' OpenGL ES.
-+
 +#import "libANGLE/renderer/gl/eagl/DisplayEAGL.h"
-+
 +#import <OpenGLES/EAGL.h>
 +#import <OpenGLES/EAGLIOSurface.h>
-+#import <QuartzCore/QuartzCore.h>
-+#import <dlfcn.h>
++#import <QuartzCore/CAEAGLLayer.h>
 +
-+#include <memory>
-+#include <string>
-+
-+#include "common/debug.h"
++#include <algorithm>
++#include <cstdint>
++#include <dlfcn.h>
 +#include <limits>
++#include <mutex>
++#include <utility>
++
 +#include "libANGLE/Display.h"
-+#include "libANGLE/Error.h"
++#include "libANGLE/formatutils.h"
 +#include "libANGLE/renderer/gl/ContextGL.h"
++#include "libANGLE/renderer/gl/FunctionsGL.h"
 +#include "libANGLE/renderer/gl/RendererGL.h"
 +#include "libANGLE/renderer/gl/eagl/EaglSurface.h"
 +
++namespace rx
++{
 +namespace
 +{
 +
-+const char *kOpenGLESLibrary = "/System/Library/Frameworks/OpenGLES.framework/OpenGLES";
-+
-+EAGLContext *ToEAGLContext(void *context)
++// RTLD_DEFAULT can return ANGLE's own gl entry points
++class SystemGLES final : public FunctionsGL
 +{
-+    return static_cast<EAGLContext *>(context);
++  public:
++    SystemGLES()
++        : image(dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES",
++                       RTLD_LOCAL | RTLD_NOW))
++    {}
++    ~SystemGLES() override
++    {
++        if (image)
++            dlclose(image);
++    }
++    bool available() const { return image != nullptr; }
++
++  private:
++    void *loadProcAddress(const std::string &function) const override
++    {
++        return dlsym(image, function.c_str());
++    }
++    void *const image;
++};
++
++bool SupportsVideo(EAGLContext *context, const RendererGL &renderer)
++{
++    // iOS 9 can reach the private selector but rejects the iOS 11 call
++    if (__builtin_available(iOS 11.0, *))
++        return renderer.getNativeExtensions().textureRgEXT &&
++               [context respondsToSelector:@selector(texImageIOSurface:target:internalFormat:width:height:format:type:plane:)] &&
++               IOSurfaceGetPlaneCount && IOSurfaceGetBytesPerElementOfPlane &&
++               IOSurfaceGetHeightOfPlane && IOSurfaceGetWidthOfPlane;
++    return false;
 +}
 +
 +}  // namespace
 +
-+namespace rx
++struct DisplayEAGL::Device
 +{
++    std::mutex binding;
++    EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
++    std::shared_ptr<RendererGL> renderer;
 +
-+class EaglFunctionTable : public FunctionsGL
-+{
-+  public:
-+    explicit EaglFunctionTable(void *framework) : mFramework(framework) {}
-+    ~EaglFunctionTable() override { dlclose(mFramework); }
-+
-+  private:
-+    void *loadProcAddress(const std::string &name) const override
++    ~Device()
 +    {
-+        return dlsym(mFramework, name.c_str());
++        renderer.reset();
++        if (context && context == [EAGLContext currentContext])
++            [EAGLContext setCurrentContext:nil];
++        [context release];
 +    }
 +
-+    void *mFramework;
++    egl::Error bind(bool attach)
++    {
++        std::lock_guard<std::mutex> guard(binding);
++        // a decoder can install a different context on this thread
++        if (([EAGLContext currentContext] == context) != attach)
++        {
++            if (![EAGLContext setCurrentContext:(attach ? context : nil)])
++                return egl::Error(EGL_BAD_ACCESS, "EAGL context switch failed");
++        }
++        return egl::NoError();
++    }
 +};
 +
 +DisplayEAGL::DisplayEAGL(const egl::DisplayState &state) : DisplayGL(state) {}
-+
 +DisplayEAGL::~DisplayEAGL() = default;
 +
 +egl::Error DisplayEAGL::initialize(egl::Display *display)
 +{
-+    // EAGL exports extension functions from the same image as core GL
-+    void *library = dlopen(kOpenGLESLibrary, RTLD_NOW | RTLD_LOCAL);
-+    if (!library)
-+    {
-+        return egl::Error(EGL_NOT_INITIALIZED, "Cannot load OpenGLES");
-+    }
-+    auto functions = std::make_unique<EaglFunctionTable>(library);
-+    EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
-+    if (!context)
-+    {
-+        return egl::Error(EGL_NOT_INITIALIZED, "Cannot allocate an ES 2 context");
-+    }
-+    EAGLContext *previous = [[EAGLContext currentContext] retain];
-+    if (![EAGLContext setCurrentContext:context])
-+    {
-+        [previous release];
-+        [context release];
-+        return egl::Error(EGL_NOT_INITIALIZED, "Cannot bind the ES 2 context");
-+    }
++    auto functions = std::make_unique<SystemGLES>();
++    if (!functions->available())
++        return egl::Error(EGL_NOT_INITIALIZED, "OpenGLES image unavailable");
 +
-+    mContext = context;
-+    const auto &attributes = display->getAttributeMap();
-+    functions->initialize(attributes);
-+    mRenderer = std::make_shared<RendererGL>(std::move(functions), attributes, this);
-+    egl::Error result = mRenderer->getMaxSupportedESVersion() < gl::Version(2, 0)
-+                            ? egl::Error(EGL_NOT_INITIALIZED, "ES 2 is unavailable")
-+                            : DisplayGL::initialize(display);
-+    if (result.isError())
++    auto device = std::make_unique<Device>();
++    if (!device->context)
++        return egl::Error(EGL_NOT_INITIALIZED, "ES 2 context unavailable");
++    EAGLContext *saved = [[EAGLContext currentContext] retain];
++    egl::Error status = device->bind(true);
++    if (!status.isError())
 +    {
-+        mRenderer.reset();
-+        [EAGLContext setCurrentContext:previous];
-+        [context release];
-+        mContext = nullptr;
++        const auto &options = display->getAttributeMap();
++        functions->initialize(options);
++        device->renderer = std::make_shared<RendererGL>(std::move(functions), options, this);
++        mDevice = std::move(device);
++        if (getMaxSupportedESVersion() < gl::Version(2, 0))
++            status = egl::Error(EGL_NOT_INITIALIZED, "Renderer lacks ES 2");
++        else
++            status = DisplayGL::initialize(display);
++        if (status.isError())
++        {
++            mDevice.reset();
++            if (![EAGLContext setCurrentContext:saved])
++                status = egl::Error(EGL_BAD_ACCESS, "Previous EAGL context unavailable");
++        }
 +    }
-+    [previous release];
-+    return result;
++    [saved release];
++    return status;
 +}
 +
 +void DisplayEAGL::terminate()
 +{
 +    DisplayGL::terminate();
-+    mRenderer.reset();
-+    std::lock_guard<std::mutex> hold(mThreadsLock);
-+    EAGLContext *context = ToEAGLContext(mContext);
-+    if (context && [EAGLContext currentContext] == context)
-+    {
-+        [EAGLContext setCurrentContext:nil];
-+    }
-+    mContext = nullptr;
-+    [context release];
++    mDevice.reset();
 +}
 +
 +egl::Error DisplayEAGL::prepareForCall()
 +{
-+    std::lock_guard<std::mutex> hold(mThreadsLock);
-+    EAGLContext *context = ToEAGLContext(mContext);
-+    if (!context)
-+    {
-+        return egl::Error(EGL_NOT_INITIALIZED, "EAGL display is closed");
-+    }
-+    if ([EAGLContext currentContext] != context && ![EAGLContext setCurrentContext:context])
-+    {
-+        return egl::Error(EGL_BAD_ALLOC, "Cannot bind the display context");
-+    }
-+    return egl::NoError();
++    if (!mDevice)
++        return egl::Error(EGL_NOT_INITIALIZED, "No active EAGL display");
++    return mDevice->bind(true);
 +}
 +
 +egl::Error DisplayEAGL::releaseThread()
 +{
-+    std::lock_guard<std::mutex> hold(mThreadsLock);
-+    // a video decoder may have bound its own context since the last EGL call
-+    if (mContext && [EAGLContext currentContext] == ToEAGLContext(mContext) &&
-+        ![EAGLContext setCurrentContext:nil])
-+    {
-+        return egl::Error(EGL_BAD_ALLOC, "Cannot detach the display context");
-+    }
-+    return egl::NoError();
-+}
-+
-+SurfaceImpl *DisplayEAGL::createWindowSurface(const egl::SurfaceState &state,
-+                                              EGLNativeWindowType window,
-+                                              const egl::AttributeMap &attribs)
-+{
-+    return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kDrawable, window, 0,
-+                           0, mContext);
-+}
-+
-+SurfaceImpl *DisplayEAGL::createPbufferSurface(const egl::SurfaceState &state,
-+                                               const egl::AttributeMap &attribs)
-+{
-+    const EGLint width  = static_cast<EGLint>(attribs.get(EGL_WIDTH, 0));
-+    const EGLint height = static_cast<EGLint>(attribs.get(EGL_HEIGHT, 0));
-+    return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kOffscreen, nullptr,
-+                           width, height, mContext);
-+}
-+
-+egl::Error DisplayEAGL::validateClientBuffer(const egl::Config *config,
-+                                              EGLenum type,
-+                                              EGLClientBuffer buffer,
-+                                              const egl::AttributeMap &attrs) const
-+{
-+    if (type != EGL_IOSURFACE_ANGLE || !buffer ||
-+        attrs.get(EGL_TEXTURE_TYPE_ANGLE) != GL_UNSIGNED_BYTE)
-+    {
-+        return egl::Error(EGL_BAD_PARAMETER, "unsupported EAGL client buffer");
-+    }
-+    IOSurfaceRef surface = static_cast<IOSurfaceRef>(buffer);
-+    const size_t plane   = attrs.get(EGL_IOSURFACE_PLANE_ANGLE);
-+    const auto format    = attrs.get(EGL_TEXTURE_INTERNAL_FORMAT_ANGLE);
-+    const size_t bytes   = format == GL_RED ? 1 : format == GL_RG ? 2 : 0;
-+    if (!bytes || plane >= IOSurfaceGetPlaneCount(surface) ||
-+        IOSurfaceGetBytesPerElementOfPlane(surface, plane) != bytes ||
-+        IOSurfaceGetWidthOfPlane(surface, plane) != static_cast<size_t>(attrs.get(EGL_WIDTH)) ||
-+        IOSurfaceGetHeightOfPlane(surface, plane) != static_cast<size_t>(attrs.get(EGL_HEIGHT)))
-+    {
-+        return egl::Error(EGL_BAD_MATCH, "invalid video plane");
-+    }
-+    return egl::NoError();
-+}
-+
-+SurfaceImpl *DisplayEAGL::createPbufferFromClientBuffer(const egl::SurfaceState &state,
-+                                                        EGLenum type,
-+                                                        EGLClientBuffer buffer,
-+                                                        const egl::AttributeMap &attrs)
-+{
-+    return new EaglSurface(state, mRenderer.get(), EaglSurface::Mode::kVideo, nullptr,
-+                           attrs.getAsInt(EGL_WIDTH), attrs.getAsInt(EGL_HEIGHT), mContext,
-+                           buffer);
-+}
-+
-+SurfaceImpl *DisplayEAGL::createPixmapSurface(const egl::SurfaceState &state,
-+                                              NativePixmapType nativePixmap,
-+                                              const egl::AttributeMap &attribs)
-+{
-+    UNIMPLEMENTED();
-+    return nullptr;
-+}
-+
-+ContextImpl *DisplayEAGL::createContext(const gl::State &state,
-+                                        gl::ErrorSet *errorSet,
-+                                        const egl::Config *configuration,
-+                                        const gl::Context *shareContext,
-+                                        const egl::AttributeMap &attribs)
-+{
-+    return new ContextGL(state, errorSet, mRenderer,
-+                         RobustnessVideoMemoryPurgeStatus::NOT_REQUESTED);
-+}
-+
-+egl::ConfigSet DisplayEAGL::generateConfigs()
-+{
-+    egl::Config rgba;
-+    rgba.renderTargetFormat = GL_RGBA8;
-+    rgba.bufferSize = 32;
-+    rgba.redSize = rgba.greenSize = rgba.blueSize = rgba.alphaSize = 8;
-+    rgba.depthStencilFormat = GL_DEPTH24_STENCIL8;
-+    rgba.depthSize = 24;
-+    rgba.stencilSize = 8;
-+
-+    const EGLint side = mRenderer->getNativeCaps().maxRenderbufferSize;
-+    rgba.maxPBufferHeight = rgba.maxPBufferWidth = side;
-+    const EGLint limit = std::numeric_limits<EGLint>::max();
-+    rgba.maxPBufferPixels = side > 0 && side > limit / side ? limit : side * side;
-+    rgba.nativeRenderable = EGL_TRUE;
-+    rgba.matchNativePixmap = EGL_NONE;
-+    rgba.surfaceType = EGL_PBUFFER_BIT | EGL_WINDOW_BIT;
-+    rgba.minSwapInterval = rgba.maxSwapInterval = 1;
-+    rgba.renderableType = rgba.conformant = EGL_OPENGL_ES2_BIT;
-+
-+    egl::ConfigSet formats;
-+    formats.add(rgba);
-+    return formats;
-+}
-+
-+bool DisplayEAGL::testDeviceLost()
-+{
-+    return false;
-+}
-+
-+egl::Error DisplayEAGL::restoreLostDevice(const egl::Display *display)
-+{
-+    return egl::Error(EGL_BAD_DISPLAY, "recreate the ES2 display");
-+}
-+
-+bool DisplayEAGL::isValidNativeWindow(EGLNativeWindowType window) const
-+{
-+    NSObject *layer = static_cast<NSObject *>(window);
-+    return [layer isKindOfClass:[CAEAGLLayer class]];
-+}
-+
-+void DisplayEAGL::generateExtensions(egl::DisplayExtensions *outExtensions) const
-+{
-+    outExtensions->iosurfaceClientBuffer =
-+        IOSurfaceGetPlaneCount && IOSurfaceGetWidthOfPlane && IOSurfaceGetHeightOfPlane &&
-+        IOSurfaceGetBytesPerElementOfPlane && mRenderer->getNativeExtensions().textureRgEXT &&
-+        [ToEAGLContext(mContext) respondsToSelector:
-+            @selector(texImageIOSurface:target:internalFormat:width:height:format:type:plane:)];
-+    outExtensions->postSubBuffer = true;
-+    outExtensions->surfacelessContext = true;
-+    outExtensions->displayTextureShareGroup = true;
-+    outExtensions->displaySemaphoreShareGroup = true;
-+    DisplayGL::generateExtensions(outExtensions);
-+}
-+
-+void DisplayEAGL::generateCaps(egl::Caps *outCaps) const
-+{
-+    outCaps->textureNPOT = mRenderer->getNativeExtensions().textureNpotOES;
-+}
-+
-+egl::Error DisplayEAGL::waitClient(const gl::Context *context)
-+{
-+    return egl::NoError();
-+}
-+
-+egl::Error DisplayEAGL::waitNative(const gl::Context *context, EGLint engine)
-+{
-+    return egl::NoError();
-+}
-+
-+gl::Version DisplayEAGL::getMaxSupportedESVersion() const
-+{
-+    return mRenderer->getMaxSupportedESVersion();
-+}
-+
-+egl::Error DisplayEAGL::makeCurrentSurfaceless(gl::Context *context)
-+{
-+    return prepareForCall();
-+}
-+
-+void DisplayEAGL::initializeFrontendFeatures(angle::FrontendFeatures *features) const
-+{
-+    mRenderer->initializeFrontendFeatures(features);
-+}
-+
-+void DisplayEAGL::populateFeatureList(angle::FeatureList *features)
-+{
-+    mRenderer->getFeatures().populateFeatureList(features);
++    return mDevice ? mDevice->bind(false) : egl::NoError();
 +}
 +
 +RendererGL *DisplayEAGL::getRenderer() const
 +{
-+    return mRenderer.get();
++    return mDevice ? mDevice->renderer.get() : nullptr;
++}
++
++gl::Version DisplayEAGL::getMaxSupportedESVersion() const
++{
++    return getRenderer()->getMaxSupportedESVersion();
++}
++
++egl::ConfigSet DisplayEAGL::generateConfigs()
++{
++    const EGLint edge = getRenderer()->getNativeCaps().maxRenderbufferSize;
++    const int64_t area = static_cast<int64_t>(edge) * edge;
++    egl::Config config;
++    config.surfaceType = EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
++    config.renderableType = EGL_OPENGL_ES2_BIT;
++    config.conformant = config.renderableType;
++    config.nativeRenderable = EGL_TRUE;
++    config.matchNativePixmap = EGL_NONE;
++    config.maxPBufferWidth = edge;
++    config.maxPBufferHeight = edge;
++    config.maxPBufferPixels = static_cast<EGLint>(
++        std::min<int64_t>(area, std::numeric_limits<EGLint>::max()));
++    config.minSwapInterval = config.maxSwapInterval = 1;
++
++    // report the exact formats allocated by the offscreen renderbuffers
++    const auto &rgba = gl::GetSizedInternalFormatInfo(EaglSurface::kColor);
++    config.renderTargetFormat = rgba.sizedInternalFormat;
++    config.redSize = rgba.redBits;
++    config.greenSize = rgba.greenBits;
++    config.blueSize = rgba.blueBits;
++    config.alphaSize = rgba.alphaBits;
++    config.bufferSize = config.redSize + config.greenSize + config.blueSize + config.alphaSize;
++    const auto &depth = gl::GetSizedInternalFormatInfo(EaglSurface::kDepthStencil);
++    config.depthStencilFormat = depth.sizedInternalFormat;
++    config.stencilSize = depth.stencilBits;
++    config.depthSize = depth.depthBits;
++    egl::ConfigSet result;
++    result.add(config);
++    return result;
++}
++
++void DisplayEAGL::generateCaps(egl::Caps *caps) const
++{
++    caps->textureNPOT = getRenderer()->getNativeExtensions().textureNpotOES;
++}
++
++void DisplayEAGL::generateExtensions(egl::DisplayExtensions *features) const
++{
++    DisplayGL::generateExtensions(features);
++    features->displaySemaphoreShareGroup = true;
++    features->displayTextureShareGroup = true;
++    features->surfacelessContext = true;
++    features->postSubBuffer = true;
++    features->iosurfaceClientBuffer = SupportsVideo(mDevice->context, *getRenderer());
++}
++
++void DisplayEAGL::populateFeatureList(angle::FeatureList *list)
++{
++    getRenderer()->getFeatures().populateFeatureList(list);
++}
++
++void DisplayEAGL::initializeFrontendFeatures(angle::FrontendFeatures *options) const
++{
++    getRenderer()->initializeFrontendFeatures(options);
++}
++
++ContextImpl *DisplayEAGL::createContext(const gl::State &state, gl::ErrorSet *errors,
++                                       const egl::Config *, const gl::Context *,
++                                       const egl::AttributeMap &)
++{
++    return new ContextGL(state, errors, mDevice->renderer,
++                         RobustnessVideoMemoryPurgeStatus::NOT_REQUESTED);
++}
++
++bool DisplayEAGL::isValidNativeWindow(EGLNativeWindowType window) const
++{
++    return [static_cast<NSObject *>(window) isKindOfClass:[CAEAGLLayer class]];
++}
++
++SurfaceImpl *DisplayEAGL::createWindowSurface(const egl::SurfaceState &state,
++                                            EGLNativeWindowType layer,
++                                            const egl::AttributeMap &)
++{
++    return new EaglSurface(state, getRenderer(), EaglSurface::Mode::kDrawable,
++                           layer, 0, 0, mDevice->context);
++}
++
++SurfaceImpl *DisplayEAGL::createPbufferSurface(const egl::SurfaceState &state,
++                                             const egl::AttributeMap &size)
++{
++    return new EaglSurface(state, getRenderer(), EaglSurface::Mode::kOffscreen,
++                           nullptr, size.getAsInt(EGL_WIDTH, 0), size.getAsInt(EGL_HEIGHT, 0),
++                           mDevice->context);
++}
++
++egl::Error DisplayEAGL::validateClientBuffer(const egl::Config *, EGLenum kind,
++                                           EGLClientBuffer buffer,
++                                           const egl::AttributeMap &options) const
++{
++    if (kind != EGL_IOSURFACE_ANGLE || !buffer || !SupportsVideo(mDevice->context, *getRenderer()))
++        return egl::Error(EGL_BAD_PARAMETER, "IOSurface import unavailable");
++    if (options.getAsInt(EGL_TEXTURE_TYPE_ANGLE, 0) != GL_UNSIGNED_BYTE)
++        return egl::Error(EGL_BAD_PARAMETER, "Expected byte samples");
++
++    IOSurfaceRef image = static_cast<IOSurfaceRef>(buffer);
++    const EGLint index = options.getAsInt(EGL_IOSURFACE_PLANE_ANGLE, -1);
++    if (index < 0 || static_cast<size_t>(index) >= IOSurfaceGetPlaneCount(image))
++        return egl::Error(EGL_BAD_MATCH, "Missing IOSurface plane");
++    const size_t plane = static_cast<size_t>(index);
++    const size_t stride = IOSurfaceGetBytesPerElementOfPlane(image, plane);
++    const EGLint format = options.getAsInt(EGL_TEXTURE_INTERNAL_FORMAT_ANGLE, 0);
++    if (!((format == GL_RG && stride == 2) || (format == GL_RED && stride == 1)))
++        return egl::Error(EGL_BAD_MATCH, "Unexpected component count");
++    const EGLint width = options.getAsInt(EGL_WIDTH, 0);
++    const EGLint height = options.getAsInt(EGL_HEIGHT, 0);
++    if (width <= 0 || height <= 0 ||
++        static_cast<size_t>(height) != IOSurfaceGetHeightOfPlane(image, plane) ||
++        static_cast<size_t>(width) != IOSurfaceGetWidthOfPlane(image, plane))
++        return egl::Error(EGL_BAD_MATCH, "Plane size differs from the pbuffer");
++    return egl::NoError();
++}
++
++SurfaceImpl *DisplayEAGL::createPbufferFromClientBuffer(const egl::SurfaceState &state,
++                                                       EGLenum, EGLClientBuffer image,
++                                                       const egl::AttributeMap &size)
++{
++    return new EaglSurface(state, getRenderer(), EaglSurface::Mode::kVideo,
++                           nullptr, size.getAsInt(EGL_WIDTH), size.getAsInt(EGL_HEIGHT),
++                           mDevice->context, image);
++}
++
++bool DisplayEAGL::testDeviceLost()
++{
++    if (!mDevice || [EAGLContext currentContext] != mDevice->context)
++        return false;
++    auto *renderer = getRenderer();
++    if (!renderer || !renderer->getFunctions()->getGraphicsResetStatus)
++        return false;
++    return renderer->getResetStatus() != gl::GraphicsResetStatus::NoError;
++}
++
++egl::Error DisplayEAGL::restoreLostDevice(const egl::Display *)
++{
++    return egl::Error(EGL_BAD_DISPLAY, "A lost EAGL context requires a new display");
++}
++
++egl::Error DisplayEAGL::waitClient(const gl::Context *)
++{
++    auto status = prepareForCall();
++    if (status.isError())
++        return status;
++    if (getRenderer()->finish() != angle::Result::Continue)
++        return egl::Error(EGL_CONTEXT_LOST, "ES command completion failed");
++    return egl::NoError();
++}
++
++egl::Error DisplayEAGL::waitNative(const gl::Context *, EGLint engine)
++{
++    if (engine != EGL_CORE_NATIVE_ENGINE)
++        return egl::Error(EGL_BAD_PARAMETER, "Unknown native engine");
++    return prepareForCall();
 +}
 +
 +}  // namespace rx
@@ -454,7 +447,7 @@ diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h b/thi
 new file mode 100644
 --- /dev/null
 +++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,89 @@
 +//
 +// Copyright 2026 The ANGLE Project Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
@@ -478,6 +471,9 @@ new file mode 100644
 +class EaglSurface final : public SurfaceGL
 +{
 +  public:
++    static constexpr GLenum kColor = GL_RGBA8;
++    static constexpr GLenum kDepthStencil = GL_DEPTH24_STENCIL8;
++
 +    enum class Mode
 +    {
 +        kDrawable,
@@ -545,7 +541,7 @@ diff --git a/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm b/th
 new file mode 100644
 --- /dev/null
 +++ b/third_party/angle/src/libANGLE/renderer/gl/eagl/EaglSurface.mm
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,372 @@
 +//
 +// Copyright 2026 The ANGLE Project Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
@@ -713,12 +709,12 @@ new file mode 100644
 +    }
 +    else
 +    {
-+        mFunctions->renderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, mWidth, mHeight);
++        mFunctions->renderbufferStorage(GL_RENDERBUFFER, kColor, mWidth, mHeight);
 +    }
 +    if (mWidth > 0 && mHeight > 0)
 +    {
 +        mStateManager->bindRenderbuffer(GL_RENDERBUFFER, mDepthStencil);
-+        mFunctions->renderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, mWidth, mHeight);
++        mFunctions->renderbufferStorage(GL_RENDERBUFFER, kDepthStencil, mWidth, mHeight);
 +    }
 +    return checkAttachments();
 +}
@@ -825,7 +821,10 @@ new file mode 100644
 +    const auto &attrs = mState.attributes;
 +    const GLenum format = static_cast<GLenum>(attrs.get(EGL_TEXTURE_INTERNAL_FORMAT_ANGLE));
 +    mStateManager->bindTexture(gl::TextureType::_2D, GetImplAs<TextureGL>(texture)->getTextureID());
-+    if (![AsEAGL(mContext) texImageIOSurface:static_cast<IOSurfaceRef>(mVideo)
++    EAGLContext *device = AsEAGL(mContext);
++    if (![device respondsToSelector:@selector(texImageIOSurface:target:internalFormat:width:height:format:type:plane:)])
++        return egl::Error(EGL_BAD_MATCH, "EAGL cannot import this surface");
++    if (![device texImageIOSurface:static_cast<IOSurfaceRef>(mVideo)
 +                                      target:GL_TEXTURE_2D
 +                              internalFormat:format
 +                                       width:mWidth
@@ -942,13 +941,13 @@ diff --git a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp b/t
      // Mali 400 series drivers fail linking shaders when passthrough shaders are enabled. Likely due
      // to not querying correct information from varyings and uniforms.
 -    ANGLE_FEATURE_CONDITION(features, disablePassthroughShaders, IsAdreno4xx(functions));
-+    // A passthrough program counts each stage's uniforms as the linked
-+    // program's. With no vertex texture units (the PowerVR SGX on iOS 5 and
-+    // 6), a program that samples a texture would not link.
-+    ANGLE_FEATURE_CONDITION(
-+        features, disablePassthroughShaders,
-+        IsAdreno4xx(functions) ||
-+            QuerySingleGLInt(functions, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS) == 0);
- 
++    bool disablePassthrough = IsAdreno4xx(functions);
++#if defined(ANGLE_ENABLE_EAGL)
++    // PowerVR SGX cannot link a sampler into the vertex stage on iOS 5
++    const GLint vertexSamplers = QuerySingleGLInt(functions, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS);
++    disablePassthrough = disablePassthrough || vertexSamplers == 0;
++#endif
++    ANGLE_FEATURE_CONDITION(features, disablePassthroughShaders, disablePassthrough);
+
      // IMG GL drivers crash in glClearTexImage on various format/type combinations such as packed
      // types, LUMA and depth stencil.

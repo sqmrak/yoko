@@ -47,19 +47,25 @@ diff --git a/media/gpu/mac/video_toolbox_frame_converter.cc b/media/gpu/mac/vide
    sis_ = nullptr;
  
    if (stub_) {
-@@ -191,6 +194,11 @@
-   gfx::GpuMemoryBufferHandle handle(gfx::ScopedIOSurface(
-       CVPixelBufferGetIOSurface(image.get()), base::scoped_policy::RETAIN));
- 
-+  if (!handle.io_surface()) {
+@@ -188,9 +191,15 @@
+   const gfx::Size natural_size =
+       metadata->aspect_ratio.GetNaturalSize(visible_rect);
+
+-  gfx::GpuMemoryBufferHandle handle(gfx::ScopedIOSurface(
+-      CVPixelBufferGetIOSurface(image.get()), base::scoped_policy::RETAIN));
++  IOSurfaceRef surface = CVPixelBufferGetIOSurface(image.get());
++  if (!surface) {
 +    MEDIA_LOG(ERROR, media_log_.get()) << "missing video IOSurface";
 +    std::move(output_cb).Run(nullptr, std::move(metadata));
 +    return;
 +  }
++  gfx::GpuMemoryBufferHandle handle(
++      gfx::ScopedIOSurface(surface, base::scoped_policy::RETAIN));
+
    OSType pixel_format = IOSurfaceGetPixelFormat(handle.io_surface().get());
    std::optional<viz::SharedImageFormat> format =
        PixelFormatToImageFormat(pixel_format);
-@@ -249,10 +257,34 @@
+@@ -249,10 +258,34 @@
          metadata->color_space.GetMatrixID(), gfx::ColorSpace::RangeID::LIMITED);
    }
  
@@ -67,16 +73,19 @@ diff --git a/media/gpu/mac/video_toolbox_frame_converter.cc b/media/gpu/mac/vide
 -      {*format, coded_size, color_space, kTopLeft_GrSurfaceOrigin,
 -       kOpaque_SkAlphaType, shared_image_usage, kSharedImageDebugLabel},
 -      std::move(handle));
++  const gpu::SharedImageInfo description(*format, coded_size, color_space,
++                                         kTopLeft_GrSurfaceOrigin, kOpaque_SkAlphaType,
++                                         shared_image_usage, kSharedImageDebugLabel);
 +  scoped_refptr<gpu::ClientSharedImage> shared_image;
 +  gpu::SyncToken ready;
 +#if BUILDFLAG(IS_IOS)
 +  for (auto& slot : released_) {
-+    if (slot.surface.get() != handle.io_surface().get()) {
++    if (slot.surface.get() != surface) {
 +      continue;
 +    }
-+    if (slot.image->format() == *format && slot.image->size() == coded_size &&
-+        slot.image->color_space() == color_space &&
-+        slot.image->usage() == shared_image_usage) {
++    if (slot.image->format() == description.format && slot.image->size() == description.size &&
++        slot.image->color_space() == description.color_space &&
++        slot.image->usage() == description.usage) {
 +      shared_image = std::move(slot.image);
 +      shared_image_interface->UpdateSharedImage(slot.release, shared_image->mailbox());
 +      ready = shared_image_interface->GenVerifiedSyncToken();
@@ -87,10 +96,7 @@ diff --git a/media/gpu/mac/video_toolbox_frame_converter.cc b/media/gpu/mac/vide
 +  }
 +#endif
 +  if (!shared_image) {
-+    shared_image = shared_image_interface->CreateSharedImage(
-+        {*format, coded_size, color_space, kTopLeft_GrSurfaceOrigin,
-+         kOpaque_SkAlphaType, shared_image_usage, kSharedImageDebugLabel},
-+        std::move(handle));
++    shared_image = shared_image_interface->CreateSharedImage(description, std::move(handle));
 +    if (shared_image) {
 +      ready = shared_image->creation_sync_token();
 +    }
@@ -98,7 +104,7 @@ diff --git a/media/gpu/mac/video_toolbox_frame_converter.cc b/media/gpu/mac/vide
    if (!shared_image) {
      MEDIA_LOG(ERROR, media_log_.get()) << "Failed to create shared image";
      std::move(output_cb).Run(nullptr, std::move(metadata));
-@@ -267,7 +299,7 @@
+@@ -267,7 +300,7 @@
                       shared_image, std::move(image)));
  
    scoped_refptr<VideoFrame> frame = VideoFrame::WrapSharedImage(
@@ -107,7 +113,7 @@ diff --git a/media/gpu/mac/video_toolbox_frame_converter.cc b/media/gpu/mac/vide
        std::move(release_cb), visible_rect, natural_size, metadata->timestamp);
  
    if (!frame) {
-@@ -307,6 +339,17 @@
+@@ -307,6 +340,17 @@
  
    if (client_shared_image) {
      client_shared_image->UpdateDestructionSyncToken(sync_token);

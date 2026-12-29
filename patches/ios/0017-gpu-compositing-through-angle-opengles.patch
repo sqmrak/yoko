@@ -17,7 +17,7 @@ diff --git a/components/viz/service/display/overlay_processor_interface.cc b/com
 diff --git a/gpu/ipc/service/image_transport_surface_ios.mm b/gpu/ipc/service/image_transport_surface_ios.mm
 --- a/gpu/ipc/service/image_transport_surface_ios.mm
 +++ b/gpu/ipc/service/image_transport_surface_ios.mm
-@@ -4,13 +4,28 @@
+@@ -4,13 +4,17 @@
  
  #include "gpu/ipc/service/image_transport_surface.h"
  
@@ -32,36 +32,26 @@ diff --git a/gpu/ipc/service/image_transport_surface_ios.mm b/gpu/ipc/service/im
  
  namespace gpu {
  
-+namespace {
-+
-+// ANGLE on the device's OpenGL ES draws into the CAEAGLLayer of the view, as
-+// a window surface. It has no IOSurface to give the macOS overlay presenter.
-+bool UsesDeviceOpenGLES() {
-+  return gl::GetGLImplementation() == gl::kGLImplementationEGLANGLE &&
-+         gl::GetANGLEImplementation() == gl::ANGLEImplementation::kOpenGLES;
-+}
-+
-+}  // namespace
-+
  // static
  scoped_refptr<gl::Presenter> ImageTransportSurface::CreatePresenter(
      scoped_refptr<SharedContextState> context_state,
-@@ -18,6 +33,9 @@
+@@ -18,6 +22,10 @@
      const GpuFeatureInfo& gpu_feature_info,
      SurfaceHandle surface_handle) {
    DCHECK_NE(surface_handle, kNullSurfaceHandle);
-+  if (UsesDeviceOpenGLES()) {
++  // the window surface presents OpenGL ES frames directly on its layer
++  if (gl::GetGLImplementationParts() == gl::ANGLEImplementation::kOpenGLES) {
 +    return nullptr;
 +  }
    if (gl::GetGLImplementation() == gl::kGLImplementationEGLGLES2 ||
        gl::GetGLImplementation() == gl::kGLImplementationEGLANGLE) {
      return base::MakeRefCounted<ImageTransportSurfaceOverlayMacEGL>(
-@@ -39,6 +57,21 @@
+@@ -39,6 +47,21 @@
      return base::WrapRefCounted<gl::GLSurface>(new gl::GLSurfaceStub);
    }
  
 -  return nullptr;
-+  if (!UsesDeviceOpenGLES())
++  if (gl::GetGLImplementationParts() != gl::ANGLEImplementation::kOpenGLES)
 +    return nullptr;
 +
 +  CALayer* drawable = [CALayerFrameSinkProvider layerForHandle:surface_handle];
@@ -108,121 +98,151 @@ diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h b/ui/accel
 diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
 --- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
 +++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
-@@ -5,6 +5,12 @@
- #import "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
- 
+@@ -6,11 +6,29 @@
+
  #include <map>
 +#include <mutex>
++#include "base/no_destructor.h"
 +
 +#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
 +#import <OpenGLES/EAGL.h>
-+#import <QuartzCore/QuartzCore.h>
++#import <QuartzCore/CAEAGLLayer.h>
 +#endif
- 
+
  namespace {
- 
-@@ -14,6 +20,9 @@
-   return map;
- }
- 
-+// the GPU reads handles while UIKit registers and detaches views
-+std::mutex g_provider_lock;
+
+-std::map<gfx::AcceleratedWidget, CALayerFrameSinkProvider*>&
+-WidgetToSinkProviderMap() {
+-  static std::map<gfx::AcceleratedWidget, CALayerFrameSinkProvider*> map;
+-  return map;
++// the GPU must never ask UIView to create a layer on its thread
++struct Drawable {
++  __weak CALayerFrameSinkProvider* view;
++  __weak CALayer* layer;
++};
 +
- }  // namespace
- 
- @implementation CALayerFrameSinkProvider {
-@@ -28,21 +37,47 @@
-   return _view_handle;
++struct Handles {
++  std::mutex lock;
++  uint64_t sequence = 0;
++  std::map<uint64_t, Drawable> entries;
++};
++
++Handles& Drawables() {
++  static base::NoDestructor<Handles> handles;
++  return *handles;
  }
- 
+
+@@ -21,6 +39,44 @@
+ }
+
+-- (ui::CALayerFrameSink*)frameSink {
+-  return nil;
 +#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
-+// The compositor draws GPU frames into this view's layer with OpenGL ES.
 ++ (Class)layerClass {
-+  return [CAEAGLLayer class];
++  return CAEAGLLayer.class;
++}
++
++- (void)configureDrawable:(CAEAGLLayer*)surface {
++  // retaining another color buffer exhausts SGX memory on iOS 6
++  const double version = kCFCoreFoundationVersionNumber;
++  BOOL fullSwap = version >= kCFCoreFoundationVersionNumber_iOS_6_0 &&
++                  version < kCFCoreFoundationVersionNumber_iOS_7_0;
++  self.contentScaleFactor = [UIScreen mainScreen].scale;
++  surface.opaque = YES;
++  surface.drawableProperties = @{
++    kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
++    kEAGLDrawablePropertyRetainedBacking : @(!fullSwap)
++  };
 +}
 +#endif
 +
- - (id)init {
-   self = [super init];
-   if (self) {
++- (instancetype)init {
++  self = [super init];
++  if (!self)
++    return nil;
++  CALayer* layer = self.layer;
 +#if !BUILDFLAG(IOS_USE_BROWSER_ENGINE_KIT)
-+    CAEAGLLayer* layer = static_cast<CAEAGLLayer*>(self.layer);
-+    layer.opaque = YES;
-+    layer.drawableProperties = @{
-+      kEAGLDrawablePropertyRetainedBacking : @NO,
-+      kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
-+    };
-+    // a drawable defaults to one pixel per point
-+    self.contentScaleFactor = UIScreen.mainScreen.scale;
++  [self configureDrawable:static_cast<CAEAGLLayer*>(layer)];
 +#endif
-     static uint64_t last_sequence_number = 0;
-     _view_handle = ++last_sequence_number;
-+    std::lock_guard<std::mutex> guard(g_provider_lock);
-     WidgetToSinkProviderMap().insert(std::make_pair(_view_handle, self));
-   }
-   return self;
- }
- 
- - (void)dealloc {
-+  std::lock_guard<std::mutex> guard(g_provider_lock);
-   WidgetToSinkProviderMap().erase(_view_handle);
- }
- 
-++ (CALayer*)layerForHandle:(uint64_t)viewHandle {
-+  std::lock_guard<std::mutex> guard(g_provider_lock);
-+  auto found = WidgetToSinkProviderMap().find(viewHandle);
-+  return found == WidgetToSinkProviderMap().end() ? nil : found->second.layer;
++  auto& handles = Drawables();
++  std::lock_guard guard(handles.lock);
++  _view_handle = ++handles.sequence;
++  auto& item = handles.entries[_view_handle];
++  item.layer = layer;
++  item.view = self;
++  return self;
 +}
 +
- + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle {
-+  std::lock_guard<std::mutex> guard(g_provider_lock);
-   auto found = WidgetToSinkProviderMap().find(viewHandle);
-   if (found == WidgetToSinkProviderMap().end()) {
-     return nullptr;
++- (void)dealloc {
++  auto& handles = Drawables();
++  std::lock_guard guard(handles.lock);
++  handles.entries.erase(_view_handle);
+ }
+
+@@ -29,24 +85,20 @@
+ }
+
+-- (id)init {
+-  self = [super init];
+-  if (self) {
+-    static uint64_t last_sequence_number = 0;
+-    _view_handle = ++last_sequence_number;
+-    WidgetToSinkProviderMap().insert(std::make_pair(_view_handle, self));
+-  }
+-  return self;
++- (ui::CALayerFrameSink*)frameSink {
++  return nil;
+ }
+
+-- (void)dealloc {
+-  WidgetToSinkProviderMap().erase(_view_handle);
+++ (CALayer*)layerForHandle:(uint64_t)key {
++  auto& handles = Drawables();
++  std::lock_guard guard(handles.lock);
++  auto item = handles.entries.find(key);
++  return item == handles.entries.end() ? nil : item->second.layer;
+ }
+
+-+ (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle {
+-  auto found = WidgetToSinkProviderMap().find(viewHandle);
+-  if (found == WidgetToSinkProviderMap().end()) {
+-    return nullptr;
+-  }
+-  return found->second;
+++ (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)key {
++  auto& handles = Drawables();
++  std::lock_guard guard(handles.lock);
++  auto item = handles.entries.find(key);
++  return item == handles.entries.end() ? nil : item->second.view;
+ }
+ @end
 diff --git a/ui/gl/init/gl_factory_ios.mm b/ui/gl/init/gl_factory_ios.mm
 --- a/ui/gl/init/gl_factory_ios.mm
 +++ b/ui/gl/init/gl_factory_ios.mm
-@@ -6,6 +6,9 @@
- 
+@@ -6,4 +6,8 @@
+
  #import <UIKit/UIKit.h>
- 
-+#include <CoreFoundation/CoreFoundation.h>
++
 +#include <dlfcn.h>
 +
++#include "base/apple/scoped_cftyperef.h"
+
  #include "base/trace_event/trace_event.h"
- #include "ui/gl/gl_context_egl.h"
- #include "ui/gl/gl_context_stub.h"
-@@ -14,8 +17,33 @@
- 
- namespace gl::init {
- 
-+namespace {
-+
-+// iOS 8 through 12 expose Metal but ANGLE calls supportsFamily: during startup
-+bool SupportsAngleMetal() {
-+  static const bool present = [] {
-+    using CreateDevice = CFTypeRef (*)();
-+    auto create = reinterpret_cast<CreateDevice>(
-+        dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice"));
-+    CFTypeRef device = create ? create() : nullptr;
-+    const bool found = [(__bridge id)device
-+        respondsToSelector:NSSelectorFromString(@"supportsFamily:")];
-+    if (device != nullptr) {
-+      CFRelease(device);
-+    }
-+    return found;
-+  }();
-+  return present;
-+}
-+
-+}  // namespace
-+
+@@ -16,6 +20,14 @@
+
  std::vector<GLImplementationParts> GetAllowedGLImplementations() {
-   std::vector<GLImplementationParts> impls;
-+  if (!SupportsAngleMetal()) {
-+    impls.emplace_back(gl::ANGLEImplementation::kOpenGLES);
-+    return impls;
-+  }
-   impls.emplace_back(gl::ANGLEImplementation::kMetal);
-   return impls;
+-  std::vector<GLImplementationParts> impls;
+-  impls.emplace_back(gl::ANGLEImplementation::kMetal);
+-  return impls;
++  static const ANGLEImplementation backend = [] {
++    // ANGLE calls supportsFamily: during setup, even on iOS 8 to 12
++    using Factory = CFTypeRef (*)();
++    auto factory = reinterpret_cast<Factory>(dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice"));
++    base::apple::ScopedCFTypeRef<CFTypeRef> device(factory ? factory() : nullptr);
++    id gpu = (__bridge id)device.get();
++    if ([gpu respondsToSelector:NSSelectorFromString(@"supportsFamily:")])
++      return ANGLEImplementation::kMetal;
++    return ANGLEImplementation::kOpenGLES;
++  }();
++  return {GLImplementationParts(backend)};
  }

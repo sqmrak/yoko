@@ -16,42 +16,47 @@ diff --git a/content/gpu/BUILD.gn b/content/gpu/BUILD.gn
 diff --git a/content/gpu/in_process_gpu_thread.cc b/content/gpu/in_process_gpu_thread.cc
 --- a/content/gpu/in_process_gpu_thread.cc
 +++ b/content/gpu/in_process_gpu_thread.cc
-@@ -121,6 +121,10 @@
-   child_thread->Init(base::TimeTicks::Now());
- 
+@@ -122,8 +122,14 @@
+
    gpu_process_->set_main_thread(child_thread);
-+
 +#if BUILDFLAG(IS_IOS)
-+  PauseInBackground();
++  ObserveApplication();
 +#endif
  }
- 
+
  void InProcessGpuThread::CleanUp() {
+   SetThreadWasQuitProperly(true);
++#if BUILDFLAG(IS_IOS)
++  application_events_.reset();
++#endif
+   gpu_process_.reset();
+ }
 diff --git a/content/gpu/in_process_gpu_thread.h b/content/gpu/in_process_gpu_thread.h
 --- a/content/gpu/in_process_gpu_thread.h
 +++ b/content/gpu/in_process_gpu_thread.h
-@@ -47,6 +47,12 @@
+@@ -5,4 +5,6 @@
+ #ifndef CONTENT_GPU_IN_PROCESS_GPU_THREAD_H_
+ #define CONTENT_GPU_IN_PROCESS_GPU_THREAD_H_
++
++#include <memory>
+
+ #include "base/memory/raw_ptr.h"
+@@ -38,4 +40,10 @@
  #endif
- };
- 
+
 +#if BUILDFLAG(IS_IOS)
-+// Parks the calling (GPU) thread with its work finished while the app is in
-+// the background; iOS stops an app that submits OpenGL ES work there.
-+void PauseInBackground();
++  struct ApplicationEvents;
++  void ObserveApplication();
++  std::shared_ptr<ApplicationEvents> application_events_;
 +#endif
 +
- CONTENT_EXPORT base::Thread* CreateInProcessGpuThread(
-     const InProcessChildThreadParams& params,
-     const gpu::GpuPreferences& gpu_preferences);
+   InProcessChildThreadParams params_;
+
 diff --git a/content/gpu/in_process_gpu_thread_ios.mm b/content/gpu/in_process_gpu_thread_ios.mm
 new file mode 100644
 --- /dev/null
 +++ b/content/gpu/in_process_gpu_thread_ios.mm
-@@ -0,0 +1,104 @@
-+// Copyright 2026 The Chromium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
+@@ -0,0 +1,117 @@
 +#include "content/gpu/in_process_gpu_thread.h"
 +
 +#import <UIKit/UIKit.h>
@@ -62,7 +67,6 @@ new file mode 100644
 +
 +#include "base/functional/bind.h"
 +#include "base/logging.h"
-+#include "base/no_destructor.h"
 +#include "base/task/single_thread_task_runner.h"
 +#include "ui/gl/gl_bindings.h"
 +#include "ui/gl/gl_context.h"
@@ -72,83 +76,101 @@ new file mode 100644
 +
 +namespace {
 +
-+// How long the main thread lets the GPU thread finish and park as the app
-+// moves to the background.
-+constexpr auto kParkWait = std::chrono::seconds(2);
-+
-+struct GpuParkState {
-+  std::mutex lock;
-+  std::condition_variable changed;
-+  bool background = false;
-+  bool parked = false;
-+};
-+
-+GpuParkState& ParkState() {
-+  static base::NoDestructor<GpuParkState> state;
-+  return *state;
-+}
-+
-+// Runs on the GPU thread. The GPU work queued before the app left the
-+// foreground has completed before the thread waits.
-+void ParkGpuThread() {
-+  if (gl::GLContext::GetCurrent() != nullptr) {
-+    glFinish();
++// each interruption owns its wakeup. a late GPU task from a phone call must
++// not park the thread again after the next foreground notification
++class GpuPause {
++ public:
++  void Drain() {
++    std::unique_lock lock(mutex_);
++    if (resumed_)
++      return;
++    lock.unlock();
++    if (gl::GLContext::GetCurrent())
++      glFinish();
++    lock.lock();
++    drained_ = true;
++    changed_.notify_all();
++    changed_.wait(lock, [this] { return resumed_; });
 +  }
-+  GpuParkState& state = ParkState();
-+  std::unique_lock<std::mutex> hold(state.lock);
-+  state.parked = true;
-+  state.changed.notify_all();
-+  state.changed.wait(hold, [&state] { return !state.background; });
-+  state.parked = false;
-+}
++
++  void Resume() {
++    std::lock_guard lock(mutex_);
++    resumed_ = true;
++    changed_.notify_all();
++  }
++
++  void WaitForDrain() {
++    std::unique_lock lock(mutex_);
++    if (!changed_.wait_for(lock, std::chrono::seconds(2),
++                           [this] { return resumed_ || drained_; })) {
++      LOG(WARNING) << "GPU did not finish before backgrounding";
++    }
++  }
++
++ private:
++  std::mutex mutex_;
++  std::condition_variable changed_;
++  bool resumed_ = false;
++  bool drained_ = false;
++};
 +
 +}  // namespace
 +
-+void PauseInBackground() {
-+  // OpenGL ES's driver kills an app that submits work in the background
-+  // (gpus_ReturnNotPermittedKillClient); Metal refuses the work instead.
-+  if (gl::GetGLImplementation() != gl::kGLImplementationEGLANGLE ||
-+      gl::GetANGLEImplementation() != gl::ANGLEImplementation::kOpenGLES)
-+  {
-+    return;
-+  }
-+  scoped_refptr<base::SingleThreadTaskRunner> gpu_thread =
++struct InProcessGpuThread::ApplicationEvents {
++  scoped_refptr<base::SingleThreadTaskRunner> runner =
 +      base::SingleThreadTaskRunner::GetCurrentDefault();
-+  NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
-+  // ios 7 can revoke OpenGL ES access before a late glFinish reaches the driver
-+  void (^pause)(NSNotification*) = ^(NSNotification* note) {
-+    GpuParkState& state = ParkState();
-+    std::unique_lock<std::mutex> hold(state.lock);
-+    if (!state.background) {
-+      state.background = true;
-+      if (!gpu_thread->PostTask(FROM_HERE, base::BindOnce(&ParkGpuThread))) {
-+        state.background = false;
-+        LOG(WARNING) << "Cannot park the GPU thread";
++  NSMutableArray* tokens = [[NSMutableArray alloc] init];
++  std::shared_ptr<GpuPause> pause;
++
++  ~ApplicationEvents() {
++    for (id token in tokens)
++      [[NSNotificationCenter defaultCenter] removeObserver:token];
++    if (pause)
++      pause->Resume();
++  }
++
++  void OnNotification(NSString* name) {
++    if ([name isEqualToString:UIApplicationDidBecomeActiveNotification] ||
++        [name isEqualToString:UIApplicationWillEnterForegroundNotification]) {
++      if (pause) {
++        pause->Resume();
++        pause.reset();
++      }
++      return;
++    }
++    if (!pause) {
++      pause = std::make_shared<GpuPause>();
++      if (!runner->PostTask(FROM_HERE, base::BindOnce(
++              [](std::shared_ptr<GpuPause> pending) { pending->Drain(); }, pause))) {
++        pause.reset();
++        LOG(ERROR) << "Could not enqueue the OpenGL ES drain";
 +        return;
 +      }
 +    }
-+    if ([note.name isEqualToString:UIApplicationDidEnterBackgroundNotification] &&
-+        !state.changed.wait_for(hold, kParkWait, [&state] {
-+          return state.parked;
-+        })) {
-+      LOG(WARNING) << "The GPU thread has not parked yet";
-+    }
-+  };
-+  void (^resume)(NSNotification*) = ^(NSNotification*) {
-+    GpuParkState& state = ParkState();
-+    std::lock_guard<std::mutex> hold(state.lock);
-+    state.background = false;
-+    state.changed.notify_all();
-+  };
-+  [center addObserverForName:UIApplicationWillResignActiveNotification
-+                      object:nil queue:nil usingBlock:pause];
-+  [center addObserverForName:UIApplicationDidEnterBackgroundNotification
-+                      object:nil queue:nil usingBlock:pause];
-+  [center addObserverForName:UIApplicationWillEnterForegroundNotification
-+                      object:nil queue:nil usingBlock:resume];
-+  // an interruption can end without a trip through the background
-+  [center addObserverForName:UIApplicationDidBecomeActiveNotification
-+                      object:nil queue:nil usingBlock:resume];
++    if ([name isEqualToString:UIApplicationDidEnterBackgroundNotification])
++      pause->WaitForDrain();
++  }
++};
++
++void InProcessGpuThread::ObserveApplication() {
++  if (gl::GetGLImplementationParts() != gl::ANGLEImplementation::kOpenGLES)
++    return;
++
++  application_events_ = std::make_shared<ApplicationEvents>();
++  std::weak_ptr<ApplicationEvents> weak = application_events_;
++  // UIKit still tears down views and submits GPU work while resigning active
++  NSArray* events = @[UIApplicationDidEnterBackgroundNotification,
++                      UIApplicationWillEnterForegroundNotification,
++                      UIApplicationDidBecomeActiveNotification];
++  for (NSString* event in events) {
++    id token = [[NSNotificationCenter defaultCenter]
++        addObserverForName:event object:nil queue:[NSOperationQueue mainQueue]
++                usingBlock:^(NSNotification* note) {
++                  if (auto current = weak.lock())
++                    current->OnNotification(note.name);
++                }];
++    [application_events_->tokens addObject:token];
++  }
 +}
 +
 +}  // namespace content
@@ -213,19 +235,24 @@ diff --git a/ui/gfx/gpu_memory_buffer_handle.cc b/ui/gfx/gpu_memory_buffer_handl
 diff --git a/ui/gfx/mojom/native_handle_types_mojom_traits.cc b/ui/gfx/mojom/native_handle_types_mojom_traits.cc
 --- a/ui/gfx/mojom/native_handle_types_mojom_traits.cc
 +++ b/ui/gfx/mojom/native_handle_types_mojom_traits.cc
-@@ -246,6 +246,15 @@
-   IOSurfaceHandle io_surface_handle;
-   gfx::ScopedRefCountedIOSurfaceMachPort io_surface_mach_port;
- #if BUILDFLAG(IS_IOS)
-+  // A handle built without a region exports it on the way out.
-+  if (!gmb_handle.io_surface_shared_memory_region_.IsValid() &&
-+      gmb_handle.io_surface()) {
-+    gfx::ExportIOSurfaceSharedMemoryRegion(
-+        gmb_handle.io_surface().get(),
-+        gmb_handle.io_surface_shared_memory_region_,
-+        gmb_handle.io_surface_plane_strides_,
-+        gmb_handle.io_surface_plane_offsets_);
-+  }
+@@ -249,8 +249,16 @@
    io_surface_handle.mach_send_right.reset(
        gmb_handle.io_surface_mach_port_.release());
-   io_surface_handle.shared_memory_region =
+-  io_surface_handle.shared_memory_region =
+-      std::move(gmb_handle.io_surface_shared_memory_region_);
+-  io_surface_handle.plane_strides = gmb_handle.io_surface_plane_strides_;
+-  io_surface_handle.plane_offsets = gmb_handle.io_surface_plane_offsets_;
++  auto& region = gmb_handle.io_surface_shared_memory_region_;
++  if (region.IsValid() || !gmb_handle.io_surface()) {
++    io_surface_handle.shared_memory_region = std::move(region);
++    io_surface_handle.plane_strides = gmb_handle.io_surface_plane_strides_;
++    io_surface_handle.plane_offsets = gmb_handle.io_surface_plane_offsets_;
++  } else {
++    // iOS 6 decoder surfaces need a memory entry only for Mojo transport
++    gfx::ExportIOSurfaceSharedMemoryRegion(gmb_handle.io_surface().get(),
++                                          io_surface_handle.shared_memory_region,
++                                          io_surface_handle.plane_strides,
++                                          io_surface_handle.plane_offsets);
++  }
+ #else
+   io_surface_handle.mach_send_right.reset(

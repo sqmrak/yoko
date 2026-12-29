@@ -32,55 +32,7 @@ diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
      _view->OnFirstResponderChanged();
    }
    return result;
-@@ -170,8 +173,10 @@
- }
- 
- - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
--  CHECK(_view);
-   for (UITouch* touch in touches) {
-+    // dispatch of an earlier touch can close the tab
-+    if (!_view)
-+      return;
-     auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchStart, touch, event, self,
-         _viewOffsetDuringTouchSequence);
-@@ -188,8 +193,10 @@
- }
- 
- - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
--  CHECK(_view);
-   for (UITouch* touch in touches) {
-+    // dispatch of an earlier touch can close the tab
-+    if (!_view)
-+      return;
-     auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchEnd, touch, event, self,
-         _viewOffsetDuringTouchSequence);
-@@ -203,8 +210,10 @@
- }
- 
- - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
--  CHECK(_view);
-   for (UITouch* touch in touches) {
-+    // dispatch of an earlier touch can close the tab
-+    if (!_view)
-+      return;
-     auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchMove, touch, event, self,
-         _viewOffsetDuringTouchSequence);
-@@ -215,8 +224,10 @@
- }
- 
- - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
--  CHECK(_view);
-   for (UITouch* touch in touches) {
-+    // dispatch of an earlier touch can close the tab
-+    if (!_view)
-+      return;
-     auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchCancel, touch, event, self,
-         _viewOffsetDuringTouchSequence);
-@@ -231,9 +242,9 @@
+@@ -231,9 +234,9 @@
                        ofObject:(id)object
                          change:(NSDictionary*)change
                         context:(void*)context {
@@ -92,7 +44,7 @@ diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
    } else {
      [super observeValueForKeyPath:keyPath
                           ofObject:object
-@@ -260,7 +271,8 @@
+@@ -260,7 +263,8 @@
  }
  
  - (void)keyboardWillChangeFrame:(NSNotification*)notification {

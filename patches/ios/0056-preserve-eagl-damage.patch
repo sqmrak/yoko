@@ -13,15 +13,3 @@ diff --git a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp b/thi
      bool framebufferChanged = false;
      switch (type)
      {
-diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
---- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
-+++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
-@@ -54,7 +54,7 @@
-     CAEAGLLayer* layer = static_cast<CAEAGLLayer*>(self.layer);
-     layer.opaque = YES;
-     layer.drawableProperties = @{
--      kEAGLDrawablePropertyRetainedBacking : @NO,
-+      kEAGLDrawablePropertyRetainedBacking : @YES,
-       kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8,
-     };
-     // a drawable defaults to one pixel per point

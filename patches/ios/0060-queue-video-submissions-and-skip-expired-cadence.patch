@@ -9,7 +9,15 @@ diff --git a/media/gpu/mac/video_toolbox_decompression_session.h b/media/gpu/mac
  #include "media/gpu/media_gpu_export.h"
  
  namespace media {
-@@ -83,6 +84,9 @@
+@@ -77,5 +78,7 @@
+
+  private:
++  OSStatus SubmitSample(CMSampleBufferRef sample, uintptr_t context);
++
+   void OnOutput(uintptr_t context,
+                 OSStatus status,
+                 VTDecodeInfoFlags flags,
+@@ -83,6 +86,9 @@
    scoped_refptr<base::SequencedTaskRunner> task_runner_;
    std::unique_ptr<MediaLog> media_log_;
    OutputCB output_cb_;
@@ -47,36 +55,57 @@ diff --git a/media/gpu/mac/video_toolbox_decompression_session.cc b/media/gpu/ma
    VTDecompressionSessionInvalidate(session_.get());
    session_.reset();
  
-@@ -112,6 +123,29 @@
+@@ -112,20 +123,42 @@
    DVLOG(3) << __func__;
    DCHECK(task_runner_->RunsTasksInCurrentSequence());
    CHECK(session_);
 +
 +#if BUILDFLAG(IS_IOS)
 +  if (decoder_) {
++    using Sample = base::apple::ScopedCFTypeRef<CMSampleBufferRef>;
++    Sample retained(sample, base::scoped_policy::RETAIN);
++    // Invalidate joins the decoder thread before disposing the session
 +    return decoder_->task_runner()->PostTask(
 +        FROM_HERE, base::BindOnce(
-+            [](VideoToolboxDecompressionSessionImpl* owner,
-+               base::apple::ScopedCFTypeRef<CMSampleBufferRef> buffer,
-+               uintptr_t id) {
-+              OSStatus status = VTDecompressionSessionDecodeFrame(
-+                  owner->session_.get(), buffer.get(),
-+                  kVTDecodeFrame_EnableAsynchronousDecompression,
-+                  reinterpret_cast<void*>(id), nullptr);
-+              if (status != noErr) {
-+                owner->OnOutputOnAnyThread(
-+                    id, status, 0, base::apple::ScopedCFTypeRef<CVImageBufferRef>());
-+              }
++            [](VideoToolboxDecompressionSessionImpl* session,
++               Sample frame, uintptr_t tag) {
++              const OSStatus result = session->SubmitSample(frame.get(), tag);
++              if (result != noErr)
++                session->OnOutputOnAnyThread(
++                    tag, result, 0, base::apple::ScopedCFTypeRef<CVImageBufferRef>());
 +            },
-+            base::Unretained(this),
-+            base::apple::ScopedCFTypeRef<CMSampleBufferRef>(
-+                sample, base::scoped_policy::RETAIN),
-+            context));
++            base::Unretained(this), std::move(retained), context));
 +  }
 +#endif
- 
++
++  const OSStatus status = SubmitSample(sample, context);
++  if (status == noErr)
++    return true;
++  OSSTATUS_MEDIA_LOG(ERROR, status, media_log_.get())
++      << "VTDecompressionSessionDecodeFrame()";
++  return false;
++}
++
++OSStatus VideoToolboxDecompressionSessionImpl::SubmitSample(
++    CMSampleBufferRef sample, uintptr_t context) {
+
    VTDecodeFrameFlags decode_flags =
        kVTDecodeFrame_EnableAsynchronousDecompression;
+
+-  OSStatus status = VTDecompressionSessionDecodeFrame(
++  return VTDecompressionSessionDecodeFrame(
+       session_.get(), sample, decode_flags, reinterpret_cast<void*>(context),
+       nullptr);
+-  if (status != noErr) {
+-    OSSTATUS_MEDIA_LOG(ERROR, status, media_log_.get())
+-        << "VTDecompressionSessionDecodeFrame()";
+-    return false;
+-  }
+-
+-  return true;
+ }
+
+ void VideoToolboxDecompressionSessionImpl::OnOutputOnAnyThread(
 diff --git a/media/filters/video_renderer_algorithm.cc b/media/filters/video_renderer_algorithm.cc
 --- a/media/filters/video_renderer_algorithm.cc
 +++ b/media/filters/video_renderer_algorithm.cc
