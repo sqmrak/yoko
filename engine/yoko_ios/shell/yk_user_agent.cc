@@ -14,6 +14,7 @@
 #include "services/network/public/cpp/network_quality_tracker.h"
 #include "content/public/browser/network_quality_observer_factory.h"
 #include "content/public/browser/network_service_instance.h"
+#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "url/gurl.h"
 
 namespace yoko {
@@ -53,10 +54,6 @@ std::string UserAgent() {
     return ChromeAgent("Linux; Android 10; K", !tablet);
 }
 
-std::string DesktopUserAgent() {
-    return ChromeAgent("Macintosh; Intel Mac OS X 10_15_7", false);
-}
-
 blink::UserAgentMetadata UserAgentMetadata(const std::string& user_agent) {
     // desktop requests change the platform but keep the same Chromium brands
     static const base::NoDestructor<blink::UserAgentMetadata> brands([] {
@@ -83,6 +80,13 @@ blink::UserAgentMetadata UserAgentMetadata(const std::string& user_agent) {
     metadata.form_factors =
         embedder_support::GetFormFactorsClientHint(metadata, metadata.mobile);
     return metadata;
+}
+
+blink::UserAgentOverride TabIdentity(bool desktop) {
+    // Chromium sends client hints separately from the HTTP user agent
+    auto agent = desktop ? ChromeAgent("Macintosh; Intel Mac OS X 10_15_7", false)
+                         : UserAgent();
+    return {agent, UserAgentMetadata(agent)};
 }
 
 content::ClientHintsControllerDelegate* ClientHints() {

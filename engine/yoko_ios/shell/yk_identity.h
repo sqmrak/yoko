@@ -3,7 +3,10 @@
 
 #include <string>
 
-#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
+namespace blink {
+struct UserAgentOverride;
+struct UserAgentMetadata;
+}
 
 namespace content {
 class ClientHintsControllerDelegate;
@@ -11,16 +14,10 @@ class ClientHintsControllerDelegate;
 
 namespace yoko {
 
-/* a reduced Chrome user agent: the Android 10 device name K, and the tablet
-   form without Mobile when the kernel machine is an iPad */
+blink::UserAgentOverride TabIdentity(bool desktop);
+content::ClientHintsControllerDelegate *ClientHints();
 std::string UserAgent();
-
-/* the Macintosh form used by the Desktop site command */
-std::string DesktopUserAgent();
-
-blink::UserAgentMetadata UserAgentMetadata(const std::string& user_agent);
-
-content::ClientHintsControllerDelegate* ClientHints();
+blink::UserAgentMetadata UserAgentMetadata(const std::string &user_agent);
 
 }  // namespace yoko
 
