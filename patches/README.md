@@ -49,7 +49,7 @@ files: `build/BUILD.gn`, `build/config/apple/arch.gni`,
 `build/config/ios/ios_sdk.gni`, `build/config/ios/ios_sdk_overrides.gni`,
 `build/config/rust.gni`, `build/gn_logs.gni`, `build_overrides/build.gni`,
 `build/rust/gni_impl/BUILD.gn`, `build/rust/gni_impl/rustc_print_cfg.py`,
-`build/rust/known-target-triples.txt`, `build/rust/targets/armv7-apple-ios.json`,
+`build/rust/known-target-triples.txt`,
 `build/toolchain/apple/linker_driver.py`, `build/toolchain/apple/toolchain.gni`,
 `build/toolchain/ios/BUILD.gn`,
 `third_party/blink/renderer/build/scripts/scripts.gni`.
@@ -64,8 +64,9 @@ Every framework is weak-linked when the link floor is older than the compile
 target. The linker driver drops empty archives and rewrites framework
 arguments to weak links. On a Linux host it accepts an iOS SDK outside Xcode,
 uses the otool beside ld64, omits the macOS SDK logs, and uses the CIPD gperf.
-The Rust target is described by a small authored JSON file so armv7 does not
-assume the A6's integer divide or VFPv4. `IOS_LEGACY_RUNTIME` and
+Before GN runs, `build.py` reads the armv7s iOS target from rustc and writes
+`out/yoko-armv7/armv7-apple-ios.json` with the armv7 CPU and feature set.
+The compiler keeps its Darwin layout without requiring VFPv4 or integer division. `IOS_LEGACY_RUNTIME` and
 `IOS_USE_BROWSER_ENGINE_KIT` are published through blink_buildflags.
 
 ### 0002-base-ios5-message-pump-and-runtime
@@ -74,16 +75,19 @@ purpose: let base run on iOS 5 to 8 while it is compiled for iOS 9.
 
 files: `base/BUILD.gn`, `base/logging.cc`,
 `base/memory/discardable_shared_memory.cc`,
+`base/message_loop/message_pump_apple.mm`,
 `base/message_loop/message_pump_kqueue.cc`,
-`base/message_loop/message_pump_kqueue.h`, `base/process/memory_mac.mm`.
+`base/message_loop/message_pump_kqueue.h`, `base/process/memory_mac.mm`,
+`net/socket/udp_socket_posix.cc`.
 
-behaviour: uses the system kqueue and EVFILT_MACHPORT only where the kernel has
+behaviour: sets timer tolerance only when CoreFoundation exports it. Uses the system kqueue and EVFILT_MACHPORT only where the kernel has
 them. Before iOS 9, each watched port gets its own Mach port set, the pump wakes
 on EVFILT_USER, and a port is taken out of its set while its watcher receives.
 A zero timeout replaces KEVENT_FLAG_IMMEDIATE before iOS 7. Logging skips
 os_log on the legacy runtime. 32-bit Apple's `long` is not used as the atomic
 word in discardable shared memory. BrowserEngineCore is linked only when the
-BrowserEngineKit configuration is selected.
+BrowserEngineKit configuration is selected. UDP sockets use descriptor guards
+when libSystem supplies both guard installation and guarded close.
 
 ### 0003-v8-ios-armv7-and-jit-region
 
@@ -103,7 +107,8 @@ files: `v8/src/base/platform/platform-darwin.cc`,
 
 behaviour: uses the 32-bit Mach-O header on every 32-bit Darwin target, the
 system instruction-cache flush, Apple's register convention, and the ARM signal
-context. the ARM stack scanner uses Mach-O symbol names and Thumb labels.
+context. the ARM stack scanner shares `yoko_ios/compat/arm_stack.h` with
+PartitionAlloc for the Mach-O entry and register spill.
 on 32-bit iOS the platform page allocator handles ordinary allocations.
 `--jit-region-mb` reserves one MAP_JIT region for all isolates. V8 checks
 the size before converting it to bytes and falls back to the interpreter
@@ -155,10 +160,11 @@ files: `content/shell/BUILD.gn`, `content/shell/browser/shell.h`,
 behaviour: removes `app/ios/shell_application_ios.mm` and the two upstream iOS
 delegate sources from their content_shell targets, and defines `YOKO_IOS_UI` in
 content_shell_lib. The browser client includes `yk_identity.h`, `yk_strings.h`,
-`yk_site_settings.h` and `yk_error_page.h` under
+and `yk_site_settings.h` under
 `BUILDFLAG(IS_IOS) && defined(YOKO_IOS_UI)`. It returns yoko's user agent,
 user-agent metadata, Accept-Language, and ClientHints delegate, applies yoko's
-web preferences, gates window creation and forwards certificate errors.
+web preferences and leaves window creation and certificate decisions to
+the iOS overrides in `yk_site_settings.mm`.
 The platform delegate registers the subframe filter once through the browser
 client callback. The renderer creates the ad-block agent for
 each frame and writes yoko's error pages for load and HTTP failures. Shell
@@ -196,7 +202,8 @@ files: `media/base/supported_types.cc`, `media/BUILD.gn`,
 `media/gpu/mac/video_toolbox_video_decoder.cc`.
 
 the media build limits video to H.264 when the runtime predates the
-compile target. VideoToolbox capability queries require iOS 11.
+compile target. Before iOS 11, the decoder checks for a decompression session
+and an unsandboxed process. That path limits H.264 to 1920x1088.
 
 ### 0009-fonts-coretext-and-icu-time-zone
 
@@ -222,18 +229,19 @@ files:
 `components/memory_pressure/system_memory_pressure_evaluator_mac.cc`,
 `media/audio/ios/audio_session_manager_ios.mm`,
 `services/device/public/cpp/geolocation/system_geolocation_source_apple.mm`,
+`ui/accessibility/platform/browser_accessibility_manager_ios.mm`,
 `ui/base/clipboard/clipboard_format_type_ios.mm`,
 `ui/display/ios/screen_ios.mm`, `ui/events/devices/input_device_observer_ios.mm`.
 
-behaviour: clipboard format identifiers use their stable strings instead of
+behaviour: accessibility bounds pass through the window on iOS 5. Clipboard format identifiers use their stable strings instead of
 UTType. Screens fall back to the main screen before scenes, and screen bounds
 are turned for a landscape interface on an old SDK. Mouse notifications do not
 start before iOS 14. Audio session routes, input selection, category options,
 sample rates, latencies, channel counts, and gain are each reached through an
 availability or selector check, with the iOS 5 property names read by key.
 Location permission starts updates without `requestWhenInUseAuthorization`
-before iOS 8. The memory-pressure dispatch source is used only when its weak
-type symbol exists.
+before iOS 8. The memory-pressure dispatch source is created only when
+dlsym finds its type.
 
 ### 0011-web-view-and-date-controls-ios
 
@@ -252,8 +260,8 @@ Patch 0047 removes the upstream keyboard toolbar. The root view provides
 keyboard coordinates on systems without window coordinate spaces.
 On iOS 5 the scroll view keeps its original recognizers after removal. Display-link frame rate and next-vsync use the pre-iOS 10
 properties. Date choosers use a popover where present, a form sheet on iPad
-before iOS 8, and a framed picker before UIStackView. Touch modifier flags are
-read only from iOS 13.4.
+before iOS 8, and a picker sized to leave room for both actions. Touch
+modifiers are read when the event exposes modifierFlags.
 
 ### 0012-select-table-fallback-ios
 
@@ -263,8 +271,9 @@ files: `content/browser/renderer_host/web_menu_runner_ios.mm`.
 
 behaviour: adds `YKSelectTableController`, a modal table with one section per
 group, disabled rows, the selected row checked, cancel, and one completion. The
-runner uses UIMenu on iOS 14 and later and the table before that. On iPad the
-table is a form sheet.
+runner uses UIMenu on iOS 14 and later when UIKit can present the menu
+and the initial selection is in range. Otherwise the table maps each row to
+its original Blink index. On iPad the table is a form sheet.
 
 ### 0013-blink-armv7-abi-and-layout
 
@@ -297,11 +306,13 @@ mode and disables WAL, whose connection holds a lock on the `-shm` file.
 purpose: verify certificates against the Chrome Root Store on systems whose
 own roots are too old.
 
-files: `net/cert/ev_root_ca_metadata.h` and
-`net/cert/internal/system_trust_store.cc`.
+files: `net/cert/ev_root_ca_metadata.h`, `net/cert/cert_verify_proc_ios.cc`
+and `net/cert/internal/system_trust_store.cc`.
 
 both argument templates set `chrome_root_store_only = true`. the iOS
-verifier uses Chromium's EV metadata and bundled trust anchors.
+verifier uses Chromium's EV metadata and bundled trust anchors. the platform
+verifier keeps the result of SecTrustEvaluate on systems before iOS 12.
+it copies the evaluated chain by index when Security lacks the copy API.
 
 ### 0016-angle-eagl-backend
 
@@ -348,8 +359,8 @@ When that implementation is active, the image transport surface creates a
 returns no overlay presenter, and overlay processing uses the stub. The
 `CALayerFrameSinkProvider` becomes a `CAEAGLLayer` view in the single-process
 configuration, publishes a locked `layerForHandle:` lookup for the GPU thread,
-sets the drawable properties and applies the screen scale. patches 0056
-and 0069 select retained backing except on iOS 6.
+keeps weak references to both the view and its layer and applies the screen
+scale. iOS 6 uses full swaps to avoid a second SGX color buffer.
 The accelerated widget target links OpenGLES when BrowserEngineKit is not
 used.
 
@@ -368,7 +379,8 @@ files: `content/gpu/BUILD.gn`, `content/gpu/in_process_gpu_thread.cc`,
 behaviour: the in-process GPU thread watches the application background
 notifications for the ANGLE OpenGL ES implementation. On background it posts
 a task to the GPU thread, waits for that thread's queued work to finish and
-the thread to park, and releases it on foreground. The GPU thread calls
+the thread to park, and releases it on foreground. Each interruption owns
+its wakeup. Cleanup removes the observers. The GPU thread calls
 `glFinish` before waiting. The IOSurface shared image backing does not
 allocate a Dawn texture cache when Dawn is not built. A GpuMemoryBufferHandle
 on single-process iOS creates its IOSurface shared memory region only when the
@@ -413,17 +425,13 @@ video decoder offered to pages.
 purpose: decode H.264 through VideoToolbox on iOS 6 to 10, where the hardware
 decoder exists behind the older framework and before iOS 11's feature query.
 
-files: `media/gpu/mac/video_toolbox_h264_accelerator.cc`,
-`media/gpu/mac/video_toolbox_decompression_session_manager.mm`,
-`media/gpu/mac/video_toolbox_video_decoder.cc`.
+files: `media/gpu/mac/video_toolbox_h264_accelerator.cc` and
+`media/gpu/mac/video_toolbox_decompression_session_manager.mm`.
 
 behaviour: looks up `CMVideoFormatDescriptionCreateFromH264ParameterSets` at
 run time and, when it is absent before iOS 7, builds the format description
-from an `avcC` sample-description atom with four-byte NAL lengths. Before iOS
-11, H.264 support is reported when the decompression-session symbol is present
-and `sandbox_check` reports that the process is not sandboxed, which is true
-for an application outside the mobile container. The decoder maximum is
-1920x1088 on those systems. Decoded frames request IOSurface backing in their
+from an `avcC` sample-description atom with four-byte NAL lengths.
+Decoded frames request IOSurface backing in their
 image configuration on iOS.
 
 ### 0022-file-upload-before-ios14
@@ -433,8 +441,8 @@ document picker exist.
 
 files: `ui/shell_dialogs/select_file_dialog_ios.mm`.
 
-behaviour: on iOS 14 and later, the dialog uses the document picker with the
-selected UTType list. Before iOS 14 it offers the photo library through
+the dialog resolves filename extensions only when both UTType and the
+document picker support content types. Otherwise it offers the photo library through
 `UIImagePickerController`, writes the chosen image to a temporary JPEG file,
 and reports that file to the listener. On iPad it uses the popover
 presentation when available and a `UIPopoverController` before iOS 8, with
@@ -508,15 +516,10 @@ system cannot supply it.
 files: `content/shell/BUILD.gn`,
 `content/shell/app/shell_main_delegate.cc`.
 
-behaviour: declares `content_shell_crash_reporter`, defaulting to
-`!is_fuchsia`. The crash reporter client sources, Crashpad application and
-test support dependencies, and the crash-key dependency are added only when it
-is true; the iOS bundle and link dependencies of the shared library are also
-gated. When it is false the content_shell_app target defines
-`CONTENT_SHELL_NO_CRASH_REPORTER`, and the crash-key include and
-initialization, the crash reporter client include and helper, the Crashpad
-include and initialization in `PreSandboxStartup`, and the Zygote Crashpad
-setup are compiled out. The shell starts normally without crash reporting.
+the shell exports its build options in `shell_features.h`. the GN argument
+`content_shell_crash_reporter` controls the client sources, dependencies
+and `SHELL_USE_CRASHPAD` flag. the iOS build omits crash keys and Crashpad
+initialization when reporting is disabled.
 
 ### 0028-content-shell-without-web-test-code
 
@@ -527,13 +530,10 @@ files: `content/shell/BUILD.gn`,
 `content/shell/app/shell_main_delegate.h`,
 `content/shell/app/shell_main_delegate.cc`.
 
-behaviour: when `support_web_tests` is false, content_shell_app defines
-`CONTENT_SHELL_NO_WEB_TESTS`. The shell main delegate then omits the
-`content/web_test` headers, the web-test browser main runner, the web-test
-browser and renderer clients, the mock OS settings provider, and their member
-declarations. The obsolete `--run-web-tests` warning remains, but the web-test
-setup and client paths are compiled out. This removes the remaining references
-to `//content/web_test` from the application sources.
+the shell and its callers use the same `SHELL_HAS_WEB_TESTS` flag from
+`shell_features.h` so the layout of `ShellMainDelegate` agrees across targets.
+when `support_web_tests` is false the shell omits the runner, test clients
+and mock OS settings provider.
 
 ### 0029-skip-ios14-controllers-on-armv7
 
@@ -615,18 +615,6 @@ files: `content/browser/renderer_host/render_widget_host_view_ios.mm`.
 behaviour: `CGFloat` is `float` on armv7 and `double` on arm64. The literals
 `1.0` and `0.65` made `std::min` and `std::max` deduce conflicting types on
 armv7. Casting both bounds with `CGFloat(...)` gives the templates one type on
-both slices.
-
-### 0035-use-cgfloat-for-the-keyboard-height
-
-purpose: keep the keyboard height calculation compiling with the 32-bit
-`CGFloat` type.
-
-files: `content/browser/renderer_host/render_widget_host_view_ios_uiview.mm`.
-
-behaviour: `_keyboardHeight` is a `CGFloat`, which is `float` on armv7 and
-`double` on arm64. `std::max(CGFloat, 0.0)` deduced conflicting types on
-armv7. Casting the floor with `CGFloat(0.0)` gives the template one type on
 both slices.
 
 ### 0036-keep-ios-link-version-warnings-nonfatal
@@ -749,11 +737,6 @@ keep the Mach alignment mask when PartitionAlloc suggests the next superpage.
 if the search runs out of space, retry from zero before releasing the reserve
 and search again without the padding required by mmap.
 
-### 0069-avoid-retained-drawables-on-ios6
-
-use full swaps on iOS 6 to reduce SGX drawable memory pressure. ANGLE reads
-the layer property when reporting partial presentation support.
-
 ### 0070-recover-interrupted-v8-start
 
 mark JIT startup before V8 freezes its flags. clear the marker once Blink
@@ -777,6 +760,17 @@ the arm64 snapshot signs return addresses. the V8 runtime authenticates
 them when walking the stack. keep both on the same control flow setting.
 omit `-mmark-bti-property` for iOS assembly because clang crashes when it
 tries to emit the ELF note into a Mach-O object.
+
+### 0143-size-pools-for-embedded-web-views
+
+use the same 1 GiB starting pool and smaller retries for YKWebView hosts
+as for yoko. checking the executable name left embedded Chromium with
+the large reservation, which failed during library initialization on iOS 16.
+
+### 0144-resize-the-widget-on-layout
+
+update the requested renderer size before sending screen rectangles. a
+fullscreen rotation can change the widget bounds without a scroll event.
 
 ## known omissions
 
