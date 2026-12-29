@@ -1,0 +1,23 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios.mm b/content/browser/renderer_host/render_widget_host_view_ios.mm
+--- a/content/browser/renderer_host/render_widget_host_view_ios.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios.mm
+@@ -453,6 +453,11 @@
+ }
+ 
+ void RenderWidgetHostViewIOS::UpdateScreenInfo() {
++  const gfx::Rect view_bounds_dips([ui_view_->view_ bounds]);
++  // UIKit can rotate the widget without changing the root scroll offset
++  if (!IsTesting() && !is_scrolling_) {
++    view_bounds_.set_size(view_bounds_dips.size());
++  }
+   if (host()->delegate()) {
+     host()->delegate()->SendScreenRects();
+   }
+@@ -462,7 +467,6 @@
+       display_screen->GetScreenInfosNearestDisplay(
+           display_screen->GetPrimaryDisplay().id());
+ 
+-  gfx::Rect view_bounds_dips([ui_view_->view_ bounds]);
+   const bool screen_info_changed = screen_infos_ != new_screen_infos;
+   const bool size_changed =
+       view_bounds_dips.size() != browser_compositor_->GetRendererSize();
