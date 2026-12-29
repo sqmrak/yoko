@@ -5,11 +5,11 @@ diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
      return false;
  #endif
  
-+#if BUILDFLAG(DECODE_H264_VIDEO_ONLY)
-+  if (type.codec != VideoCodec::kH264) {
-+    return false;
++  // only the AVC decoder is linked for legacy iOS
++  if constexpr (BUILDFLAG(DECODE_H264_VIDEO_ONLY)) {
++    if (type.codec != VideoCodec::kH264)
++      return false;
 +  }
-+#endif
 +
    switch (type.codec) {
      case VideoCodec::kTheora:
@@ -35,39 +35,56 @@ diff --git a/media/BUILD.gn b/media/BUILD.gn
 diff --git a/media/gpu/mac/video_toolbox_video_decoder.cc b/media/gpu/mac/video_toolbox_video_decoder.cc
 --- a/media/gpu/mac/video_toolbox_video_decoder.cc
 +++ b/media/gpu/mac/video_toolbox_video_decoder.cc
-@@ -42,7 +42,12 @@
+@@ -7,4 +7,6 @@
+ #include <CoreMedia/CoreMedia.h>
+ #include <VideoToolbox/VideoToolbox.h>
++#include <dlfcn.h>
++#include <unistd.h>
+
+ #include <memory>
+@@ -42,6 +44,22 @@
  namespace {
- 
+
++auto HardwareQuery() {
++  static auto query = reinterpret_cast<decltype(&VTIsHardwareDecodeSupported)>(
++      dlsym(RTLD_DEFAULT, "VTIsHardwareDecodeSupported"));
++  return query;
++}
++
  bool SupportsH264() {
 -  return VTIsHardwareDecodeSupported(kCMVideoCodecType_H264);
-+  // VTIsHardwareDecodeSupported arrived in iOS 11. Below it the symbol is a
-+  // weak null; probing its address is a result of the link, not a decode.
-+  if (__builtin_available(macOS 10.13, iOS 11.0, *)) {
-+    return VTIsHardwareDecodeSupported(kCMVideoCodecType_H264);
-+  }
++  if (auto query = HardwareQuery())
++    return query(kCMVideoCodecType_H264);
++#if BUILDFLAG(IS_IOS)
++  // iOS 6 to 10 can expose the decoder but deny the process its IOKit client
++  using Check = int (*)(pid_t, const char*, int, ...);
++  static auto check = reinterpret_cast<Check>(dlsym(RTLD_DEFAULT, "sandbox_check"));
++  return check && !check(getpid(), nullptr, 0) &&
++         dlsym(RTLD_DEFAULT, "VTDecompressionSessionCreate");
++#else
 +  return false;
++#endif
  }
- 
- bool InitializeVP9() {
-@@ -61,11 +66,19 @@
- }
- 
+
+@@ -62,10 +80,12 @@
+
  bool SupportsAV1() {
 -  return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
-+  if (__builtin_available(macOS 10.13, iOS 11.0, *)) {
-+    return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
-+  }
-+  return false;
++  auto query = HardwareQuery();
++  return query && query(kCMVideoCodecType_AV1);
  }
- 
+
  #if BUILDFLAG(ENABLE_HEVC_PARSER_AND_HW_DECODER)
  bool SupportsHEVC() {
 -  return base::FeatureList::IsEnabled(media::kPlatformHEVCDecoderSupport);
-+  // an HEVC offer can displace H.264 even when VideoToolbox lacks
-+  // the format description functions introduced in iOS 11
-+  if (__builtin_available(macOS 10.13, iOS 11.0, *)) {
-+    return base::FeatureList::IsEnabled(media::kPlatformHEVCDecoderSupport);
-+  }
-+  return false;
++  return HardwareQuery() &&
++         base::FeatureList::IsEnabled(media::kPlatformHEVCDecoderSupport);
  }
  #endif  // BUILDFLAG(ENABLE_HEVC_PARSER_AND_HW_DECODER)
+@@ -484,5 +504,5 @@
+         /*profile_max=*/H264PROFILE_HIGH,
+         /*coded_size_min=*/kMinSize,
+-        /*coded_size_max=*/kLegacyMaxSize,
++        /*coded_size_max=*/HardwareQuery() ? kLegacyMaxSize : gfx::Size(1920, 1088),
+         /*allow_encrypted=*/false,
+         /*require_encrypted=*/false);

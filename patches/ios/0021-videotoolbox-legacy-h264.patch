@@ -1,89 +1,95 @@
 diff --git a/media/gpu/mac/video_toolbox_h264_accelerator.cc b/media/gpu/mac/video_toolbox_h264_accelerator.cc
 --- a/media/gpu/mac/video_toolbox_h264_accelerator.cc
 +++ b/media/gpu/mac/video_toolbox_h264_accelerator.cc
-@@ -4,21 +4,78 @@
- 
+@@ -5,7 +5,9 @@
  #include "media/gpu/mac/video_toolbox_h264_accelerator.h"
- 
+
 +#include <dlfcn.h>
-+
  #include <array>
  #include <utility>
- 
+
 +#include "base/apple/scoped_cftyperef.h"
  #include "base/compiler_specific.h"
  #include "base/feature_list.h"
- #include "base/numerics/byte_conversions.h"
- #include "build/build_config.h"
+@@ -14,4 +16,6 @@
  #include "media/base/media_log.h"
  #include "media/base/video_types.h"
 +#include "media/formats/mp4/box_definitions.h"
 +#include "ui/gfx/geometry/rect.h"
- 
+
  namespace media {
- 
- namespace {
- 
+@@ -20,4 +24,66 @@
+
  constexpr size_t kNALUHeaderLength = 4;
 +
-+// iOS 6 accepts an avcC atom but has no parameter set constructor
-+OSStatus CreateLegacyH264Format(const H264SPS* sps,
-+                                const std::vector<uint8_t>& sequence,
-+                                const std::vector<uint8_t>& picture,
-+                                CMFormatDescriptionRef* format) {
-+  if (!sps || sequence.size() < 4 || sequence.size() > UINT16_MAX ||
-+      picture.empty() || picture.size() > UINT16_MAX) {
-+    return kCMFormatDescriptionError_InvalidParameter;
-+  }
-+  auto visible = sps->GetVisibleRect();
-+  gfx::Size size = visible ? visible->size() : sps->GetCodedSize().value_or(gfx::Size());
-+  if (size.IsEmpty()) {
-+    return kCMFormatDescriptionError_InvalidParameter;
-+  }
-+
-+  mp4::AVCDecoderConfigurationRecord record;
-+  record.version = 1;
-+  record.length_size = kNALUHeaderLength;
-+  record.profile_indication = sequence[1];
-+  record.profile_compatibility = sequence[2];
-+  record.avc_level = sequence[3];
-+  record.chroma_format = sps->chroma_format_idc;
-+  record.bit_depth_luma_minus8 = sps->bit_depth_luma_minus8;
-+  record.bit_depth_chroma_minus8 = sps->bit_depth_chroma_minus8;
-+  record.sps_list.push_back(sequence);
-+  record.pps_list.push_back(picture);
-+  std::vector<uint8_t> bytes;
-+  if (!record.Serialize(bytes)) {
-+    return kCMFormatDescriptionError_InvalidParameter;
-+  }
-+
-+  base::apple::ScopedCFTypeRef<CFDataRef> data(
-+      CFDataCreate(nullptr, bytes.data(), bytes.size()));
-+  auto dictionary = [] {
-+    return base::apple::ScopedCFTypeRef<CFMutableDictionaryRef>(
-+        CFDictionaryCreateMutable(nullptr, 1, &kCFTypeDictionaryKeyCallBacks,
-+                                  &kCFTypeDictionaryValueCallBacks));
-+  };
-+  auto atoms = dictionary();
-+  auto extensions = dictionary();
-+  if (!data || !atoms || !extensions) {
-+    return kCMFormatDescriptionError_AllocationFailed;
-+  }
-+  CFDictionarySetValue(atoms.get(), CFSTR("avcC"), data.get());
-+  CFDictionarySetValue(extensions.get(),
-+                       kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
-+                       atoms.get());
-+  return CMVideoFormatDescriptionCreate(nullptr, kCMVideoCodecType_H264,
-+                                        size.width(), size.height(),
-+                                        extensions.get(), format);
++template <class Value>
++base::apple::ScopedCFTypeRef<CFDictionaryRef> Extension(CFStringRef key, Value item) {
++  const void* keys[] = {key};
++  const void* values[] = {item};
++  return base::apple::ScopedCFTypeRef<CFDictionaryRef>(
++      CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
++                         &kCFTypeDictionaryValueCallBacks));
 +}
- 
++
++OSStatus DescribeAVC(const H264SPS* header,
++                     const std::vector<uint8_t>& sps,
++                     const std::vector<uint8_t>& pps,
++                     CMFormatDescriptionRef* output) {
++  static auto from_sets =
++      reinterpret_cast<decltype(&CMVideoFormatDescriptionCreateFromH264ParameterSets)>(
++          dlsym(RTLD_DEFAULT, "CMVideoFormatDescriptionCreateFromH264ParameterSets"));
++  if (from_sets) {
++    const uint8_t* sets[] = {sps.data(), pps.data()};
++    const size_t lengths[] = {sps.size(), pps.size()};
++    return from_sets(nullptr, 2, sets, lengths, kNALUHeaderLength, output);
++  }
++
++  // iOS 6 reads the AVC sample entry with 16-bit parameter set lengths
++  constexpr auto invalid = kCMFormatDescriptionError_InvalidParameter;
++  if (!header || sps.size() < 4 || sps.size() > UINT16_MAX ||
++      pps.empty() || pps.size() > UINT16_MAX)
++    return invalid;
++  auto frame = header->GetVisibleRect();
++  auto dimensions = frame ? frame->size() : header->GetCodedSize().value_or(gfx::Size());
++  if (dimensions.IsEmpty())
++    return invalid;
++
++  mp4::AVCDecoderConfigurationRecord avc;
++  avc.sps_list.emplace_back(sps);
++  avc.pps_list.emplace_back(pps);
++  avc.chroma_format = header->chroma_format_idc;
++  avc.bit_depth_chroma_minus8 = header->bit_depth_chroma_minus8;
++  avc.bit_depth_luma_minus8 = header->bit_depth_luma_minus8;
++  avc.version = 1;
++  avc.profile_indication = sps[1];
++  avc.profile_compatibility = sps[2];
++  avc.avc_level = sps[3];
++  avc.length_size = kNALUHeaderLength;
++  std::vector<uint8_t> payload;
++  if (!avc.Serialize(payload))
++    return invalid;
++  base::apple::ScopedCFTypeRef<CFDataRef> atom(
++      CFDataCreate(nullptr, payload.data(), static_cast<CFIndex>(payload.size())));
++  if (!atom)
++    return kCMFormatDescriptionError_AllocationFailed;
++  auto sample = Extension(CFSTR("avcC"), atom.get());
++  if (!sample)
++    return kCMFormatDescriptionError_AllocationFailed;
++  auto properties = Extension(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
++                              sample.get());
++  if (!properties)
++    return kCMFormatDescriptionError_AllocationFailed;
++  return CMVideoFormatDescriptionCreate(nullptr, kCMVideoCodecType_H264,
++                                        dimensions.width(), dimensions.height(),
++                                        properties.get(), output);
++}
+
  // Kill-switch: Remove after M145 is stable.
- BASE_FEATURE(kResetDecoderForNonIDR, base::FEATURE_ENABLED_BY_DEFAULT);
-@@ -101,13 +158,25 @@
- 
-     const uint8_t* nalu_data[2] = {sps_data.data(), pps_data.data()};
-     size_t nalu_size[2] = {sps_data.size(), pps_data.size()};
+@@ -100,16 +166,9 @@
+     active_format_.reset();
+
+-    const uint8_t* nalu_data[2] = {sps_data.data(), pps_data.data()};
+-    size_t nalu_size[2] = {sps_data.size(), pps_data.size()};
 -    OSStatus status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
 -        /*allocator=*/kCFAllocatorDefault,
 -        /*parameterSetCount=*/2,
@@ -91,108 +97,28 @@ diff --git a/media/gpu/mac/video_toolbox_h264_accelerator.cc b/media/gpu/mac/vid
 -        /*parameterSetSizes=*/nalu_size,
 -        /*NALUnitHeaderLength=*/kNALUHeaderLength,
 -        active_format_.InitializeInto());
-+    // The symbol is absent before iOS 7; asking the runtime works even though
-+    // this code is compiled for iOS 9.
-+    static const auto create_from_sets =
-+        reinterpret_cast<decltype(&CMVideoFormatDescriptionCreateFromH264ParameterSets)>(
-+            dlsym(RTLD_DEFAULT,
-+                  "CMVideoFormatDescriptionCreateFromH264ParameterSets"));
-+    OSStatus status;
-+    if (create_from_sets != nullptr) {
-+      status = create_from_sets(
-+          /*allocator=*/kCFAllocatorDefault,
-+          /*parameterSetCount=*/2,
-+          /*parameterSetPointers=*/nalu_data,
-+          /*parameterSetSizes=*/nalu_size,
-+          /*NALUnitHeaderLength=*/kNALUHeaderLength,
-+          active_format_.InitializeInto());
-+    } else {
-+      status = CreateLegacyH264Format(sps, sps_data, pps_data,
-+                                      active_format_.InitializeInto());
-+    }
++    OSStatus status = DescribeAVC(sps, sps_data, pps_data,
++                                  active_format_.InitializeInto());
      if (status != noErr) {
        OSSTATUS_MEDIA_LOG(ERROR, status, media_log_.get())
-           << "CMVideoFormatDescriptionCreateFromH264ParameterSets()";
+-          << "CMVideoFormatDescriptionCreateFromH264ParameterSets()";
++          << "H.264 format description";
+       return Status::kFail;
+     }
 diff --git a/media/gpu/mac/video_toolbox_decompression_session_manager.mm b/media/gpu/mac/video_toolbox_decompression_session_manager.mm
 --- a/media/gpu/mac/video_toolbox_decompression_session_manager.mm
 +++ b/media/gpu/mac/video_toolbox_decompression_session_manager.mm
-@@ -250,6 +250,13 @@
- 
-   NSDictionary* image_config =
-       @{CFToNSPtrCast(kCVPixelBufferPixelFormatTypeKey) : @(pixel_format)};
-+#if BUILDFLAG(IS_IOS)
-+  // A decoded frame is an IOSurface only when it is asked for one before iOS 8.
-+  image_config = @{
+@@ -249,6 +249,11 @@
+   }
+
+-  NSDictionary* image_config =
+-      @{CFToNSPtrCast(kCVPixelBufferPixelFormatTypeKey) : @(pixel_format)};
++  NSDictionary* image_config = @{
 +    CFToNSPtrCast(kCVPixelBufferPixelFormatTypeKey) : @(pixel_format),
++#if BUILDFLAG(IS_IOS)
++    // iOS 6 needs an explicit request for shareable decoder output
 +    CFToNSPtrCast(kCVPixelBufferIOSurfacePropertiesKey) : @{},
++#endif
 +  };
-+#endif
- 
+
    // Create the session.
-   if (!decompression_session_->Create(format, NSToCFPtrCast(decoder_config),
-diff --git a/media/gpu/mac/video_toolbox_video_decoder.cc b/media/gpu/mac/video_toolbox_video_decoder.cc
---- a/media/gpu/mac/video_toolbox_video_decoder.cc
-+++ b/media/gpu/mac/video_toolbox_video_decoder.cc
-@@ -6,6 +6,9 @@
- 
- #include <CoreMedia/CoreMedia.h>
- #include <VideoToolbox/VideoToolbox.h>
-+
-+#include <dlfcn.h>
-+#include <unistd.h>
- 
- #include <memory>
- #include <utility>
-@@ -41,13 +44,41 @@
- 
- namespace {
- 
-+#if BUILDFLAG(IS_IOS)
-+// Before iOS 11 the decompression sessions are present (private before iOS 8;
-+// iOS 6 has them) and decode with the device's hardware. An app in
-+// /var/mobile/Applications is sandboxed and cannot open the decoder's IOKit
-+// client; an unsandboxed app can.
-+bool LegacyH264DecodeAvailable() {
-+  if (dlsym(RTLD_DEFAULT, "VTDecompressionSessionCreate") == nullptr) {
-+    return false;
-+  }
-+  using SandboxCheck = int (*)(pid_t, const char*, int, ...);
-+  auto sandbox_check =
-+      reinterpret_cast<SandboxCheck>(dlsym(RTLD_DEFAULT, "sandbox_check"));
-+  return sandbox_check != nullptr && sandbox_check(getpid(), nullptr, 0) == 0;
-+}
-+#endif
-+
- bool SupportsH264() {
--  // VTIsHardwareDecodeSupported arrived in iOS 11. Below it the symbol is a
--  // weak null; probing its address is a result of the link, not a decode.
-+  // iOS 10 has no hardware decoder query
-   if (__builtin_available(macOS 10.13, iOS 11.0, *)) {
-     return VTIsHardwareDecodeSupported(kCMVideoCodecType_H264);
-   }
-+#if BUILDFLAG(IS_IOS)
-+  static const bool before_ios11 = LegacyH264DecodeAvailable();
-+  return before_ios11;
-+#else
-   return false;
-+#endif
-+}
-+
-+// H.264 decoders of the devices older than iOS 11 decode 1080p.
-+gfx::Size LegacyH264MaxSize(const gfx::Size& current) {
-+  if (__builtin_available(macOS 10.13, iOS 11.0, *)) {
-+    return current;
-+  }
-+  return gfx::Size(1920, 1088);
- }
- 
- bool InitializeVP9() {
-@@ -496,7 +527,7 @@
-         /*profile_min=*/H264PROFILE_BASELINE,
-         /*profile_max=*/H264PROFILE_HIGH,
-         /*coded_size_min=*/kMinSize,
--        /*coded_size_max=*/kLegacyMaxSize,
-+        /*coded_size_max=*/LegacyH264MaxSize(kLegacyMaxSize),
-         /*allow_encrypted=*/false,
-         /*require_encrypted=*/false);
-   }

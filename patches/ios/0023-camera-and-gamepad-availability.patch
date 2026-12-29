@@ -1,12 +1,11 @@
 diff --git a/device/gamepad/game_controller_data_fetcher_mac.h b/device/gamepad/game_controller_data_fetcher_mac.h
 --- a/device/gamepad/game_controller_data_fetcher_mac.h
 +++ b/device/gamepad/game_controller_data_fetcher_mac.h
-@@ -26,6 +26,9 @@
+@@ -26,6 +26,8 @@
        delete;
    ~GameControllerDataFetcherMac() override;
  
-+  // Whether this system has the controller features the fetcher uses.
-+  static bool IsAvailable();
++  static std::unique_ptr<Factory> CreateFactoryIfSupported();
 +
    // GamepadDataFetcher implementation.
    void OnAddedToProvider() override;
@@ -14,33 +13,35 @@ diff --git a/device/gamepad/game_controller_data_fetcher_mac.h b/device/gamepad/
 diff --git a/device/gamepad/game_controller_data_fetcher_mac.mm b/device/gamepad/game_controller_data_fetcher_mac.mm
 --- a/device/gamepad/game_controller_data_fetcher_mac.mm
 +++ b/device/gamepad/game_controller_data_fetcher_mac.mm
-@@ -275,6 +275,15 @@
+@@ -275,6 +275,18 @@
    [[NSNotificationCenter defaultCenter] removeObserver:handler];
  }
  
-+// a missing controller notification must not match unrelated events
-+bool GameControllerDataFetcherMac::IsAvailable() {
-+  if (@available(iOS 14, *)) {
-+    return NSClassFromString(@"GCController") && &GCControllerDidConnectNotification &&
-+           &GCControllerDidDisconnectNotification && GCControllerDidConnectNotification &&
-+           GCControllerDidDisconnectNotification;
++std::unique_ptr<GameControllerDataFetcherMac::Factory>
++GameControllerDataFetcherMac::CreateFactoryIfSupported() {
++  if (@available(iOS 14.0, *)) {
++    // on older systems a missing notification name subscribes to every event
++    if ([GCController respondsToSelector:@selector(controllers)] &&
++        &GCControllerDidConnectNotification && GCControllerDidConnectNotification &&
++        &GCControllerDidDisconnectNotification && GCControllerDidDisconnectNotification)
++      return std::make_unique<Factory>();
 +  }
-+  return false;
++  return {};
 +}
++
  GameControllerDataFetcherMac::GameControllerDataFetcherMac()
      : impl_(std::make_unique<GameControllerDataFetcherMacImpl>(this)),
        main_task_runner_(base::SingleThreadTaskRunner::GetCurrentDefault()) {}
 diff --git a/device/gamepad/gamepad_platform_data_fetcher.h b/device/gamepad/gamepad_platform_data_fetcher.h
 --- a/device/gamepad/gamepad_platform_data_fetcher.h
 +++ b/device/gamepad/gamepad_platform_data_fetcher.h
-@@ -55,7 +55,9 @@
+@@ -55,7 +55,8 @@
  
  #elif BUILDFLAG(IS_APPLE)
  
 -  manager->AddFactory(new GameControllerDataFetcherMac::Factory());
-+  if (GameControllerDataFetcherMac::IsAvailable()) {
-+    manager->AddFactory(new GameControllerDataFetcherMac::Factory());
-+  }
++  if (auto controller = GameControllerDataFetcherMac::CreateFactoryIfSupported())
++    manager->AddFactory(controller.release());
  #if BUILDFLAG(IS_MAC)
    manager->AddFactory(new GamepadPlatformDataFetcherMac::Factory());
    manager->AddFactory(new NintendoDataFetcher::Factory());
