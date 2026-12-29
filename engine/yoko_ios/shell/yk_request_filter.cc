@@ -8,7 +8,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
+#include "yoko_ios/core/yk_filter.h"
 #include "yoko_ios/core/yk_url.h"
 #include "base/synchronization/lock.h"
 #include "components/subresource_filter/core/common/scoped_rule.h"
@@ -18,6 +21,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "content/shell/browser/shell_content_browser_client.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "third_party/blink/public/platform/web_document_subresource_filter.h"
 #include "third_party/blink/public/platform/web_security_origin.h"
@@ -69,9 +73,7 @@ yk_filter_type TypeOf(network::mojom::RequestDestination destination) {
     }
 }
 
-}  // namespace
-
-struct AdBlock::State {
+struct FilterState {
     base::Lock lock;
     yk_filter *filter = nullptr;
     bool loading = false;
@@ -80,23 +82,31 @@ struct AdBlock::State {
     int blocked = 0;
 };
 
-AdBlock::AdBlock() : state_(new State()) {}
-
-AdBlock::~AdBlock() {
-    delete state_;
+FilterState &Rules() {
+    static base::NoDestructor<FilterState> rules;
+    return *rules;
 }
 
-AdBlock *AdBlock::Get() {
-    static AdBlock *instance = new AdBlock();
-    return instance;
+const yk_filter *RulesForPage(const GURL &page) {
+    if (!page.is_valid() || !page.SchemeIsHTTPOrHTTPS())
+        return nullptr;
+    auto &rules = Rules();
+    base::AutoLock hold(rules.lock);
+    if (!rules.enabled || !rules.filter)
+        return nullptr;
+    if (!rules.allowed.empty() && rules.allowed.contains(SiteKey(page)))
+        return nullptr;
+    // published rules live as long as the process, including renderer workers
+    return rules.filter;
 }
 
-void AdBlock::Load() {
+void LoadFilterRules() {
+    auto &rules = Rules();
     {
-        base::AutoLock hold(state_->lock);
-        if (state_->filter || state_->loading)
+        base::AutoLock hold(rules.lock);
+        if (rules.filter || rules.loading)
             return;
-        state_->loading = true;
+        rules.loading = true;
     }
     yk_filter *filter = yk_filter_create();
     if (filter) {
@@ -111,46 +121,32 @@ void AdBlock::Load() {
                          << " cosmetic rules are parsed but not installed";
         }
     }
-    base::AutoLock hold(state_->lock);
-    state_->loading = false;
+    base::AutoLock hold(rules.lock);
+    rules.loading = false;
     if (filter)
-        state_->filter = filter;
+        rules.filter = filter;
     else
         LOG(ERROR) << "yoko: ad block: rule set could not be built";
 }
 
-void AdBlock::ApplySettings(bool enabled, std::set<std::string> allowed) {
+}  // namespace
+
+void SetFilterPolicy(bool enabled, std::set<std::string> allowed) {
+    auto &rules = Rules();
     // a request must see the exceptions for the same settings as the switch
-    base::AutoLock hold(state_->lock);
-    state_->allowed.swap(allowed);
-    state_->enabled = enabled;
+    base::AutoLock hold(rules.lock);
+    rules.allowed.swap(allowed);
+    rules.enabled = enabled;
 }
 
-bool AdBlock::BlocksOn(const GURL &page) {
-    if (!page.is_valid() || !page.SchemeIsHTTPOrHTTPS())
-        return false;
-    base::AutoLock hold(state_->lock);
-    if (!state_->enabled || !state_->filter)
-        return false;
-    return state_->allowed.find(SiteKey(page)) == state_->allowed.end();
-}
+namespace {
 
-bool AdBlock::Blocks(const GURL &request, const GURL &page, yk_filter_type type) {
-    if (!request.is_valid() || !page.is_valid() ||
-        !page.SchemeIsHTTPOrHTTPS())
+bool Blocks(const GURL &request, const GURL &page, yk_filter_type type) {
+    if (!request.is_valid() || request.host().empty())
         return false;
-    if (request.host().empty())
+    const yk_filter *filter = RulesForPage(page);
+    if (!filter)
         return false;
-    // Load publishes the immutable filter once for the lifetime of the browser
-    const yk_filter *filter;
-    {
-        base::AutoLock hold(state_->lock);
-        filter = state_->filter;
-        if (!state_->enabled || !filter)
-            return false;
-        if (!state_->allowed.empty() && state_->allowed.find(SiteKey(page)) != state_->allowed.end())
-            return false;
-    }
 
     const std::string &url = request.spec();
     std::string_view host = request.host();
@@ -172,21 +168,13 @@ bool AdBlock::Blocks(const GURL &request, const GURL &page, yk_filter_type type)
     return yk_filter_blocks(filter, &info) != 0;
 }
 
-int AdBlock::blocked_count() const {
-    base::AutoLock hold(state_->lock);
-    return state_->blocked;
+void CountBlocked() {
+    auto &rules = Rules();
+    base::AutoLock hold(rules.lock);
+    if (rules.blocked < INT32_MAX)
+        ++rules.blocked;
 }
 
-void AdBlock::CountBlocked() {
-    base::AutoLock hold(state_->lock);
-    if (state_->blocked < INT32_MAX)
-        ++state_->blocked;
-}
-
-namespace {
-
-/* the renderer's per-document filter. our rules live in this process, so the
-   filter asks the one AdBlock for each request and reports the ones dropped */
 class DocumentFilter : public blink::WebDocumentSubresourceFilter {
 public:
     explicit DocumentFilter(const GURL &top) : top_(top) {}
@@ -196,21 +184,21 @@ public:
         network::mojom::RequestDestination destination,
         subresource_filter::ScopedRule *out_rule) override {
         (void)out_rule;
-        return AdBlock::Get()->Blocks(GURL(url), top_, TypeOf(destination))
+        return Blocks(GURL(url), top_, TypeOf(destination))
                    ? kDisallow
                    : kAllow;
     }
 
     LoadPolicy GetLoadPolicyForWebSocketConnect(
         const blink::WebURL &url) override {
-        return AdBlock::Get()->Blocks(GURL(url), top_, YK_FILTER_WEBSOCKET)
+        return Blocks(GURL(url), top_, YK_FILTER_WEBSOCKET)
                    ? kDisallow
                    : kAllow;
     }
 
     LoadPolicy GetLoadPolicyForWebTransportConnect(
         const blink::WebURL &url) override {
-        return AdBlock::Get()->Blocks(GURL(url), top_, YK_FILTER_OTHER)
+        return Blocks(GURL(url), top_, YK_FILTER_OTHER)
                    ? kDisallow
                    : kAllow;
     }
@@ -237,7 +225,7 @@ public:
     }
     bool IsDryRun() override { return false; }
     uint64_t GetRulesetId() const override { return 1; }
-    void ReportDisallowedLoad() override { AdBlock::Get()->CountBlocked(); }
+    void ReportDisallowedLoad() override { CountBlocked(); }
     bool ShouldLogToConsole() override { return false; }
 
 private:
@@ -255,7 +243,7 @@ public:
             return;
         const url::Origin origin = frame->Top()->GetSecurityOrigin();
         const GURL site = origin.GetURL();
-        if (!AdBlock::Get()->BlocksOn(site))
+        if (!RulesForPage(site))
             return;
         if (auto *loader = frame->GetDocumentLoader())
             loader->SetSubresourceFilter(new DocumentFilter(site));
@@ -280,11 +268,10 @@ private:
         if (!main)
             return PROCEED;
 
-        auto *filter = AdBlock::Get();
         const GURL &site = main->GetLastCommittedURL();
-        if (!filter->Blocks(request.GetURL(), site, YK_FILTER_SUBDOCUMENT))
+        if (!Blocks(request.GetURL(), site, YK_FILTER_SUBDOCUMENT))
             return PROCEED;
-        filter->CountBlocked();
+        CountBlocked();
         return BLOCK_REQUEST_AND_COLLAPSE;
     }
 };
@@ -296,10 +283,13 @@ void CreateAdBlockAgent(content::RenderFrame *render_frame) {
         new DocumentAgent(render_frame);
 }
 
-void AdBlock::CheckSubframe(content::NavigationThrottleRegistry &registry) {
-    if (registry.GetNavigationHandle().IsInMainFrame())
-        return;
-    registry.AddThrottle(std::make_unique<AdThrottle>(registry));
+void InstallNavigationFilter(content::ShellContentBrowserClient &client) {
+    LoadFilterRules();
+    client.set_create_throttles_for_navigation_callback(base::BindRepeating(
+        [](content::NavigationThrottleRegistry &registry) {
+            if (!registry.GetNavigationHandle().IsInMainFrame())
+                registry.AddThrottle(std::make_unique<AdThrottle>(registry));
+        }));
 }
 
 }  // namespace yoko
