@@ -94,28 +94,31 @@ diff --git a/v8/src/codegen/arm/register-arm.h b/v8/src/codegen/arm/register-arm
 diff --git a/v8/src/libsampler/sampler.cc b/v8/src/libsampler/sampler.cc
 --- a/v8/src/libsampler/sampler.cc
 +++ b/v8/src/libsampler/sampler.cc
-@@ -493,6 +493,11 @@
+@@ -493,6 +493,13 @@
    state->pc = reinterpret_cast<void*>(mcontext->__ss.__rip);
    state->sp = reinterpret_cast<void*>(mcontext->__ss.__rsp);
    state->fp = reinterpret_cast<void*>(mcontext->__ss.__rbp);
 +#elif V8_TARGET_ARCH_ARM
-+  state->pc = reinterpret_cast<void*>(mcontext->__ss.__pc);
-+  state->sp = reinterpret_cast<void*>(mcontext->__ss.__sp);
-+  state->fp = reinterpret_cast<void*>(mcontext->__ss.__r[7]);
-+  state->lr = reinterpret_cast<void*>(mcontext->__ss.__lr);
++  const auto& registers = mcontext->__ss;
++  auto address = [](uintptr_t value) { return reinterpret_cast<void*>(value); };
++  state->pc = address(registers.__pc);
++  state->sp = address(registers.__sp);
++  state->fp = address(registers.__r[7]);  // Darwin frame pointer
++  state->lr = address(registers.__lr);
  #else
  #error Unexpected iOS target architecture.
  #endif  // V8_TARGET_ARCH_ARM64
 diff --git a/v8/src/maglev/arm/maglev-assembler-arm-inl.h b/v8/src/maglev/arm/maglev-assembler-arm-inl.h
 --- a/v8/src/maglev/arm/maglev-assembler-arm-inl.h
 +++ b/v8/src/maglev/arm/maglev-assembler-arm-inl.h
-@@ -616,6 +616,11 @@
+@@ -616,6 +616,12 @@
  inline void MaglevAssembler::Move(Register dst, uint32_t i) {
    mov(dst, Operand(static_cast<int32_t>(i)));
  }
 +#if V8_OS_DARWIN
 +inline void MaglevAssembler::Move(Register dst, intptr_t p) {
-+  mov(dst, Operand(static_cast<int32_t>(p)));
++  static_assert(sizeof(intptr_t) == sizeof(int32_t));
++  Move(dst, static_cast<int32_t>(p));
 +}
 +#endif
  inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
@@ -154,33 +157,6 @@ diff --git a/v8/src/wasm/baseline/arm/liftoff-assembler-arm-inl.h b/v8/src/wasm/
                               StoreType type, LiftoffRegList pinned,
                               uint32_t* trapping_store_pc,
                               bool /* is_store_mem */, bool /* i64_offset */) {
-@@ -1078,7 +1078,7 @@
- 
- inline void AtomicOp32(
-     LiftoffAssembler* lasm, Register dst_addr, Register offset_reg,
--    uint32_t offset_imm, LiftoffRegister value, LiftoffRegister result,
-+    uintptr_t offset_imm, LiftoffRegister value, LiftoffRegister result,
-     LiftoffRegList pinned,
-     void (Assembler::*load)(Register, Register, Condition),
-     void (Assembler::*store)(Register, Register, Register, Condition),
-@@ -1140,7 +1140,7 @@
- }
- 
- inline void AtomicBinop32(LiftoffAssembler* lasm, Register dst_addr,
--                          Register offset_reg, uint32_t offset_imm,
-+                          Register offset_reg, uintptr_t offset_imm,
-                           LiftoffRegister value, LiftoffRegister result,
-                           StoreType type,
-                           void (*op)(LiftoffAssembler*, Register, Register,
-@@ -1188,7 +1188,7 @@
- 
- inline void AtomicOp64(
-     LiftoffAssembler* lasm, Register dst_addr, Register offset_reg,
--    uint32_t offset_imm, LiftoffRegister value,
-+    uintptr_t offset_imm, LiftoffRegister value,
-     std::optional<LiftoffRegister> result,
-     void (*op)(LiftoffAssembler*, LiftoffRegister, LiftoffRegister,
-                LiftoffRegister),
 @@ -1279,7 +1279,7 @@
  }  // namespace liftoff
  
@@ -253,15 +229,6 @@ diff --git a/v8/src/wasm/baseline/arm/liftoff-assembler-arm-inl.h b/v8/src/wasm/
                                        LiftoffRegister value,
                                        LiftoffRegister result, StoreType type,
                                        uint32_t* trapping_load_pc,
-@@ -1483,7 +1483,7 @@
- 
- inline void AtomicI64CompareExchange(LiftoffAssembler* lasm,
-                                      Register dst_addr_reg, Register offset_reg,
--                                     uint32_t offset_imm,
-+                                     uintptr_t offset_imm,
-                                      LiftoffRegister expected,
-                                      LiftoffRegister new_value,
-                                      LiftoffRegister result) {
 @@ -1545,7 +1545,7 @@
  }  // namespace liftoff
  
@@ -489,30 +456,16 @@ diff --git a/v8/src/init/v8.cc b/v8/src/init/v8.cc
 diff --git a/v8/src/heap/base/asm/arm/push_registers_asm.cc b/v8/src/heap/base/asm/arm/push_registers_asm.cc
 --- a/v8/src/heap/base/asm/arm/push_registers_asm.cc
 +++ b/v8/src/heap/base/asm/arm/push_registers_asm.cc
-@@ -17,10 +17,25 @@
- // Calling convention source:
+@@ -18,4 +18,8 @@
  // https://en.wikipedia.org/wiki/Calling_convention#ARM_(A32)
  // http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.faqs/ka4127.html
--asm(".globl PushAllRegistersAndIterateStack             \n"
-+asm(
 +#if defined(__APPLE__)
-+    ".syntax unified                                    \n"
-+#if defined(__thumb__)
-+    ".thumb                                             \n"
-+#endif
-+    ".globl _PushAllRegistersAndIterateStack            \n"
-+    ".private_extern _PushAllRegistersAndIterateStack   \n"
-+    ".p2align 2                                         \n"
-+#if defined(__thumb__)
-+    ".thumb_func _PushAllRegistersAndIterateStack       \n"
-+#endif
-+    "_PushAllRegistersAndIterateStack:                  \n"
++#include "yoko_ios/compat/arm_stack.h"
++YK_STACK_VISITOR(PushAllRegistersAndIterateStack);
 +#else
-+    ".globl PushAllRegistersAndIterateStack             \n"
+ asm(".globl PushAllRegistersAndIterateStack             \n"
      ".type PushAllRegistersAndIterateStack, %function   \n"
-     ".hidden PushAllRegistersAndIterateStack            \n"
-     "PushAllRegistersAndIterateStack:                   \n"
+@@ -44,2 +48,3 @@
+ #endif  // !defined(__APPLE__)
+     );
 +#endif
-     // Push all callee-saved registers and save return address.
-     // Only {r4-r11} are callee-saved registers. Push r3 in addition to align
-     // the stack back to 8 bytes.

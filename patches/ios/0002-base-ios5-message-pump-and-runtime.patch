@@ -36,23 +36,26 @@ diff --git a/base/logging.cc b/base/logging.cc
 diff --git a/base/memory/discardable_shared_memory.cc b/base/memory/discardable_shared_memory.cc
 --- a/base/memory/discardable_shared_memory.cc
 +++ b/base/memory/discardable_shared_memory.cc
-@@ -54,9 +54,15 @@
+@@ -8,4 +8,5 @@
+
+ #include <algorithm>
++#include <type_traits>
+
+ #include "base/atomicops.h"
+@@ -54,8 +55,9 @@
  namespace {
- 
- // Use a machine-sized pointer as atomic type. It will use the Atomic32 or
+
+-// Use a machine-sized pointer as atomic type. It will use the Atomic32 or
 -// Atomic64 routines, depending on the architecture.
-+// Atomic64 routines, depending on the architecture. On 32-bit Apple
-+// platforms intptr_t is long, which the Atomic32 helpers do not accept.
-+#if defined(ARCH_CPU_32_BITS)
-+typedef int32_t AtomicType;
-+typedef uint32_t UAtomicType;
-+#else
- typedef intptr_t AtomicType;
- typedef uintptr_t UAtomicType;
-+#endif
- 
+-typedef intptr_t AtomicType;
+-typedef uintptr_t UAtomicType;
++// ARM Darwin uses long for intptr_t but Atomic32 takes an int pointer
++using AtomicType = std::conditional_t<sizeof(intptr_t) == sizeof(subtle::Atomic32),
++                                      subtle::Atomic32, intptr_t>;
++using UAtomicType = std::make_unsigned_t<AtomicType>;
++static_assert(sizeof(AtomicType) == sizeof(void*));
+
  // Template specialization for timestamp serialization/deserialization. This
- // is used to serialize timestamps using Unix time on systems where AtomicType
 diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/message_pump_kqueue.cc
 --- a/base/message_loop/message_pump_kqueue.cc
 +++ b/base/message_loop/message_pump_kqueue.cc
@@ -65,7 +68,7 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
  #include <BrowserEngineCore/BEkevent.h>
  #endif
  
-@@ -53,16 +53,26 @@
+@@ -53,16 +53,27 @@
                        struct kevent64_s* eventlist,
                        int nevents,
                        unsigned int flags) {
@@ -74,11 +77,12 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
    return be_kevent64(kq, changelist, nchanges, eventlist, nevents, flags);
  #else
 -  return kevent64(kq, changelist, nchanges, eventlist, nevents, flags, nullptr);
-+  // Before iOS 7 KEVENT_FLAG_IMMEDIATE is unknown and the call waits. A zero
-+  // timeout has the same effect on every kernel.
-+  timespec no_wait = {};
-+  return kevent64(kq, changelist, nchanges, eventlist, nevents, flags,
-+                  (flags & KEVENT_FLAG_IMMEDIATE) ? &no_wait : nullptr);
++  // iOS 5 and 6 need a zero timeout instead of KEVENT_FLAG_IMMEDIATE
++  if (!(flags & KEVENT_FLAG_IMMEDIATE))
++    return kevent64(kq, changelist, nchanges, eventlist, nevents, flags, nullptr);
++  const timespec poll = {};
++  return kevent64(kq, changelist, nchanges, eventlist, nevents,
++                  flags & ~KEVENT_FLAG_IMMEDIATE, &poll);
  #endif
  }
  
@@ -94,7 +98,7 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
  
  }  // namespace
  
-@@ -158,6 +168,17 @@
+@@ -158,6 +169,17 @@
    event.ext[1] = sizeof(wakeup_buffer_);
  
    int rv = ChangeOneEvent(kqueue_, &event);
@@ -112,7 +116,7 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
    PCHECK(rv == 0) << "kevent64";
  }
  
-@@ -203,6 +224,19 @@
+@@ -203,6 +225,19 @@
  }
  
  void MessagePumpKqueue::ScheduleWork() {
@@ -132,27 +136,26 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
    mach_msg_empty_send_t message{};
    message.header.msgh_size = sizeof(message);
    message.header.msgh_bits =
-@@ -242,14 +276,46 @@
+@@ -242,14 +277,36 @@
  
    kevent64_s event{};
    event.ident = port;
 +#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+  mach_port_t port_set = MACH_PORT_NULL;
++  apple::ScopedMachPortSet group;
 +  if (ports_need_sets_) {
-+    kern_return_t kr = mach_port_allocate(mach_task_self(),
-+                                          MACH_PORT_RIGHT_PORT_SET, &port_set);
-+    if (kr != KERN_SUCCESS) {
-+      MACH_DLOG(ERROR, kr) << "mach_port_allocate port set";
++    if (watched_sets_.contains(port))
++      return false;
++    auto task = mach_task_self();
++    auto status = mach_port_allocate(task, MACH_PORT_RIGHT_PORT_SET,
++                                     apple::ScopedMachPortSet::Receiver(group).get());
++    if (status == KERN_SUCCESS)
++      status = mach_port_move_member(task, port, group.get());
++    if (status != KERN_SUCCESS) {
++      MACH_LOG(ERROR, status) << "cannot watch Mach receive right";
 +      return false;
 +    }
-+    kr = mach_port_move_member(mach_task_self(), port, port_set);
-+    if (kr != KERN_SUCCESS) {
-+      MACH_DLOG(ERROR, kr) << "mach_port_move_member";
-+      mach_port_mod_refs(mach_task_self(), port_set,
-+                                           MACH_PORT_RIGHT_PORT_SET, -1);
-+      return false;
-+    }
-+    event.ident = port_set;
++    event.ident = group.get();
++    event.udata = port;
 +  }
 +#endif
    event.filter = EVFILT_MACHPORT;
@@ -160,87 +163,69 @@ diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/messag
    int rv = ChangeOneEvent(kqueue_, &event);
    if (rv < 0) {
      DPLOG(ERROR) << "kevent64";
-+#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+    if (port_set != MACH_PORT_NULL) {
-+      mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
-+      mach_port_mod_refs(mach_task_self(), port_set,
-+                                           MACH_PORT_RIGHT_PORT_SET, -1);
-+    }
-+#endif
      return false;
    }
    ++event_count_;
 +#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+  if (port_set != MACH_PORT_NULL) {
-+    port_sets_[port] = port_set;
-+    set_ports_[port_set] = port;
-+  }
++  if (group.is_valid())
++    watched_sets_.emplace(port, std::move(group));
 +#endif
  
    controller->Init(weak_factory_.GetWeakPtr(), port, delegate);
    port_controllers_.AddWithID(controller, port);
-@@ -357,10 +423,27 @@
+@@ -357,10 +414,16 @@
  
    kevent64_s event{};
    event.ident = port;
 +#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+  mach_port_t port_set = MACH_PORT_NULL;
-+  if (auto found = port_sets_.find(port); found != port_sets_.end()) {
-+    port_set = found->second;
-+    port_sets_.erase(found);
-+    set_ports_.erase(port_set);
-+    event.ident = port_set;
-+  }
++  // keep the set alive through EV_DELETE even if the watcher closed its port
++  auto group = watched_sets_.extract(port);
++  if (!group.empty())
++    event.ident = group.mapped().get();
 +#endif
    event.filter = EVFILT_MACHPORT;
    event.flags = EV_DELETE;
    --event_count_;
    int rv = ChangeOneEvent(kqueue_, &event);
-+#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+  if (port_set != MACH_PORT_NULL) {
-+    // The port may already have left the set when it was destroyed.
-+    mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
-+    mach_port_mod_refs(mach_task_self(), port_set,
-+                                           MACH_PORT_RIGHT_PORT_SET, -1);
-+  }
-+#endif
    if (rv < 0) {
      DPLOG(ERROR) << "kevent64";
      return false;
-@@ -481,6 +564,21 @@
+@@ -481,6 +544,21 @@
      } else if (event->filter == EVFILT_MACHPORT) {
        // WatchMachReceivePort() originally sets event->ident from a mach_port_t.
        mach_port_t port = static_cast<mach_port_t>(event->ident);
 +#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+      mach_port_t port_set = MACH_PORT_NULL;
++      const mach_port_t set = port;
 +      if (ports_need_sets_) {
-+        auto found = set_ports_.find(port);
-+        if (found == set_ports_.end()) {
-+          // Its watcher stopped while the event was pending.
++        port = static_cast<mach_port_t>(event->udata);
++        auto watch = watched_sets_.find(port);
++        if (watch == watched_sets_.end() || watch->second.get() != set)
++          continue;
++        // a direct receive is invalid until the port leaves its set
++        auto status = mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
++        if (status != KERN_SUCCESS) {
++          MACH_LOG(ERROR, status) << "cannot detach Mach receive right";
 +          continue;
 +        }
-+        port_set = port;
-+        port = found->second;
-+        // A port in a set cannot be received from; take it out while its
-+        // watcher handles the message.
-+        mach_port_move_member(mach_task_self(), port, MACH_PORT_NULL);
 +      }
 +#endif
        if (port == wakeup_.get()) {
          // The wakeup event has been received, do not treat this as "doing
          // work", this just wakes up the pump.
-@@ -496,6 +594,16 @@
+@@ -496,6 +574,18 @@
          auto scoped_do_work_item = delegate->BeginWorkItem();
          controller->watcher()->OnMachMessageReceived(port);
        }
 +#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+      if (port_set != MACH_PORT_NULL && set_ports_.count(port_set)) {
-+        mach_port_move_member(mach_task_self(), port, port_set);
-+      } else if (port_set != MACH_PORT_NULL) {
-+        // The watcher removed itself during the callback.
++      if (ports_need_sets_) {
++        // callbacks can cancel a watch and reuse the port for a new one
++        auto watch = watched_sets_.find(port);
++        if (watch != watched_sets_.end() && watch->second.get() == set) {
++          auto status = mach_port_move_member(mach_task_self(), port, set);
++          MACH_LOG_IF(ERROR, status != KERN_SUCCESS, status) << "cannot rearm Mach port";
++        }
 +      }
 +    } else if (event->filter == EVFILT_USER) {
-+      // The legacy wakeup; not work.
 +      continue;
 +#endif
      } else if (event->filter == EVFILT_TIMER) {
@@ -265,16 +250,14 @@ diff --git a/base/message_loop/message_pump_kqueue.h b/base/message_loop/message
  
  namespace base {
  
-@@ -193,6 +195,14 @@
+@@ -193,6 +195,12 @@
    // is always at least |event_count_|-sized.
    std::vector<kevent64_s> events_{event_count_};
  
 +#if BUILDFLAG(IOS_LEGACY_RUNTIME)
-+  // iOS before 9 watches Mach port sets, not individual ports. The pump then
-+  // wakes on a user event and gives each watched port a set of its own.
++  // iOS 5 to 8 require a set for EVFILT_MACHPORT
 +  bool ports_need_sets_ = false;
-+  std::map<mach_port_t, mach_port_t> port_sets_;
-+  std::map<mach_port_t, mach_port_t> set_ports_;
++  std::map<mach_port_t, apple::ScopedMachPortSet> watched_sets_;
 +#endif
 +
    WeakPtrFactory<MessagePumpKqueue> weak_factory_;
@@ -291,3 +274,99 @@ diff --git a/base/process/memory_mac.mm b/base/process/memory_mac.mm
  #include "build/build_config.h"
  #include "partition_alloc/buildflags.h"
  #include "partition_alloc/shim/allocator_interception_apple.h"
+diff --git a/base/message_loop/message_pump_apple.mm b/base/message_loop/message_pump_apple.mm
+--- a/base/message_loop/message_pump_apple.mm
++++ b/base/message_loop/message_pump_apple.mm
+@@ -14,2 +14,3 @@
+ #include <atomic>
++#include <dlfcn.h>
+ #include <limits>
+@@ -211,9 +212,13 @@
+       delayed_work_leeway_ != next_work_info.leeway) {
+-    if (!next_work_info.leeway.is_zero()) {
+-      // Specify slack based on |next_work_info|.
+-      CFRunLoopTimerSetTolerance(delayed_work_timer_.get(),
+-                                 next_work_info.leeway.InSecondsF());
+-    } else {
+-      CFRunLoopTimerSetTolerance(delayed_work_timer_.get(), 0);
+-    }
++#if BUILDFLAG(IS_IOS)
++    // iOS 5 and 6 can schedule a fire date but cannot coalesce timers
++    static const auto set_tolerance =
++        reinterpret_cast<decltype(&CFRunLoopTimerSetTolerance)>(
++            dlsym(RTLD_DEFAULT, "CFRunLoopTimerSetTolerance"));
++    if (set_tolerance)
++      set_tolerance(delayed_work_timer_.get(), next_work_info.leeway.InSecondsF());
++#else
++    CFRunLoopTimerSetTolerance(delayed_work_timer_.get(),
++                               next_work_info.leeway.InSecondsF());
++#endif
+     delayed_work_leeway_ = next_work_info.leeway;
+diff --git a/net/socket/udp_socket_posix.cc b/net/socket/udp_socket_posix.cc
+--- a/net/socket/udp_socket_posix.cc
++++ b/net/socket/udp_socket_posix.cc
+@@ -64,4 +64,5 @@
+
+ #if BUILDFLAG(IS_APPLE)
++#include <dlfcn.h>
+ #include "net/base/apple/guarded_fd.h"
+ #include "net/socket/socket_apple.h"
+@@ -78,4 +79,27 @@
+
+ namespace {
++
++#if BUILDFLAG(IS_APPLE) && !BUILDFLAG(CRONET_BUILD) && !BUILDFLAG(IS_IOS_TVOS)
++struct SocketGuardAPI {
++  decltype(&change_fdguard_np) change;
++  decltype(&guarded_close_np) close;
++
++  bool available() const { return change && close; }
++};
++
++const SocketGuardAPI& SocketGuards() {
++#if BUILDFLAG(IS_IOS)
++  // iOS 5 exports neither operation. choose the pair once per process
++  static const SocketGuardAPI api = {
++      reinterpret_cast<decltype(&change_fdguard_np)>(
++          dlsym(RTLD_DEFAULT, "change_fdguard_np")),
++      reinterpret_cast<decltype(&guarded_close_np)>(
++          dlsym(RTLD_DEFAULT, "guarded_close_np"))};
++#else
++  static const SocketGuardAPI api = {change_fdguard_np, guarded_close_np};
++#endif
++  return api;
++}
++#endif
+
+ constexpr int kBindRetries = 10;
+@@ -274,7 +298,10 @@
+   // are undocumented, except for comments in the Darwin kernel source code:
+   // http://fxr.watson.org/fxr/source/bsd/kern/kern_guarded.c?v=xnu-8792;im=10#L451
+-  guardid_t guardid = reinterpret_cast<guardid_t>(this);
+-  PCHECK(change_fdguard_np(socket_, nullptr, 0, &guardid,
+-                           GUARD_CLOSE | GUARD_DUP, nullptr) == 0);
++  const auto& api = SocketGuards();
++  if (api.available()) {
++    guardid_t owner = reinterpret_cast<guardid_t>(this);
++    PCHECK(api.change(socket_, nullptr, 0, &owner, GUARD_CLOSE | GUARD_DUP,
++                      nullptr) == 0);
++  }
+ #endif  // BUILDFLAG(IS_APPLE) && !BUILDFLAG(CRONET_BUILD)
+   socket_hash_ = GetSocketFDHash(socket_);
+@@ -331,5 +358,8 @@
+   // See the comment in ConfigureOpenedSocket(), above, for information about
+   // guarded_close_np().
+-  if (IGNORE_EINTR(guarded_close_np(socket_, &guardid)) != 0) {
++  const auto& api = SocketGuards();
++  if (!api.available()) {
++    PCHECK(IGNORE_EINTR(close(socket_)) == 0);
++  } else if (IGNORE_EINTR(api.close(socket_, &guardid)) != 0) {
+     // There is a bug in the Mac OS kernel that it can return an ENOTCONN or
+     // EPROTOTYPE error. In this case we don't know whether the file descriptor
+@@ -347,5 +377,5 @@
+       // of the filehandle is not what we're expecting.
+       const int retval = HANDLE_EINTR(
+-          change_fdguard_np(socket_, &guardid, GUARD_CLOSE | GUARD_DUP,
++          api.change(socket_, &guardid, GUARD_CLOSE | GUARD_DUP,
+                             &guardid, GUARD_CLOSE | GUARD_DUP, &fdflags));
+       // We have seen the case

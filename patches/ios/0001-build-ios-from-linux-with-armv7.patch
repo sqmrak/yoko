@@ -108,7 +108,7 @@ diff --git a/build/config/compiler/compiler.gni b/build/config/compiler/compiler
 diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 --- a/build/config/ios/BUILD.gn
 +++ b/build/config/ios/BUILD.gn
-@@ -83,13 +83,48 @@
+@@ -83,13 +83,33 @@
      cflags_objcc += [ "-fsanitize-coverage=func,trace-pc-guard" ]
    }
  
@@ -119,52 +119,37 @@ diff --git a/build/config/ios/BUILD.gn b/build/config/ios/BUILD.gn
 -  if (ios_deployment_target != "11.0" && ios_deployment_target != "12.0" &&
 -      ios_deployment_target != "13.0" && ios_deployment_target != "13.4" &&
 -      ios_deployment_target != "14.0") {
-+  ldflags = [
-+    "-target",
-+    "$triplet_cpu-$triplet_os$ios_runtime_version$triplet_environment",
-+  ]
++  _legacy_abi = ios_runtime_version != ios_deployment_target
++  _link_triple = "$triplet_cpu-$triplet_os$ios_runtime_version$triplet_environment"
++  ldflags = [ "-target", _link_triple ]
 +
-+  if (current_cpu == "arm" && ios_runtime_version != ios_deployment_target) {
-+    cflags += [ "-femulated-tls" ]
++  if (current_cpu == "arm") {
++    _thumb = [ "-mthumb" ]
++    asmflags += _thumb
++    cflags += _thumb
++    if (_legacy_abi) {
++      cflags += [ "-femulated-tls" ]
++    }
 +  }
 +
-+  if (ios_runtime_version != ios_deployment_target) {
-+    # The system C++ runtime below iOS 11 has no aligned operator new; the
-+    # build's libc++ does.
-+    cflags_cc = [ "-faligned-allocation" ]
-+    cflags_objcc += [ "-faligned-allocation" ]
-+
-+    # Use the Objective-C runtime of the link floor: older libobjc lacks the
-+    # allocation and optimized property setters of newer runtimes.
++  if (_legacy_abi) {
++    # iOS 5 libobjc lacks the allocation helpers emitted for the SDK floor
 +    cflags_objc = [ "-fobjc-runtime=ios-$ios_runtime_version" ]
-+    cflags_objcc += [ "-fobjc-runtime=ios-$ios_runtime_version" ]
-+
-+    # Before iOS 6 dispatch objects are not Objective-C objects.
-+    if (ios_runtime_version == "5.0" ||
-+        ios_runtime_version == "5.1") {
++    cflags_cc = [ "-faligned-allocation" ]
++    cflags_objcc += cflags_cc + cflags_objc
++    if (filter_include([ ios_runtime_version ], [ "5.*" ]) != []) {
 +      defines += [ "OS_OBJECT_USE_OBJC=0" ]
 +    }
 +  }
 +
-+  if (current_cpu == "arm") {
-+    # Thumb-2 is both smaller and what Xcode emitted for armv7.
-+    cflags += [ "-mthumb" ]
-+    asmflags += [ "-mthumb" ]
-+  }
-+
-+  # Chained fixups need a dyld newer than the link floor and do not exist on
-+  # 32-bit ARM.
-+  if (ios_runtime_version != "11.0" &&
-+      ios_runtime_version != "12.0" &&
-+      ios_runtime_version != "13.0" &&
-+      ios_runtime_version != "13.4" &&
-+      ios_runtime_version != "14.0" &&
-+      ios_runtime_version == ios_deployment_target &&
-+      current_cpu != "arm") {
++  # dyld on the old link targets cannot load chained fixups
++  _unchained = [ "11.0", "12.0", "13.0", "13.4", "14.0" ]
++  if (filter_include([ ios_runtime_version ], _unchained) == [] &&
++      !_legacy_abi && current_cpu != "arm") {
      ldflags += [ "-Wl,-fixup_chains" ]
    }
  
-@@ -138,7 +173,25 @@
+@@ -138,7 +158,25 @@
      ]
    }
  
@@ -257,10 +242,10 @@ diff --git a/build/config/rust.gni b/build/config/rust.gni
      }
    } else if (current_cpu == "arm") {
 -    rust_abi_target = "armv7s-apple-ios"
-+    # rustc's armv7s target assumes the A6's integer divide and VFPv4. The
-+    # A4 and A5 are Cortex-A8/A9; the JSON file describes that target.
++    # build.py derives the target from this toolchain's Darwin ABI
++    # before GN loads the armv7 graph
 +    rust_abi_target = "armv7-apple-ios"
-+    rust_abi_target_spec = "//build/rust/targets/armv7-apple-ios.json"
++    rust_abi_target_spec = "//build/rust/${rust_abi_target}.json"
    } else if (current_cpu == "x64") {
      if (target_platform == "iphoneos") {
        if (target_environment == "simulator") {
@@ -298,12 +283,13 @@ diff --git a/build_overrides/build.gni b/build_overrides/build.gni
 diff --git a/build/rust/gni_impl/BUILD.gn b/build/rust/gni_impl/BUILD.gn
 --- a/build/rust/gni_impl/BUILD.gn
 +++ b/build/rust/gni_impl/BUILD.gn
-@@ -40,11 +40,15 @@
+@@ -40,11 +40,16 @@
  # variable from `//build/rust/gni_impl/rustc_print_cfg.gni`).
  action("rustc_print_cfg") {
    script = "rustc_print_cfg.py"
 +  _target = rust_abi_target
 +  if (rust_abi_target_spec != "") {
++    inputs = [ rust_abi_target_spec ]
 +    _target = rebase_path(rust_abi_target_spec, root_build_dir)
 +  }
    args = [
@@ -318,12 +304,14 @@ diff --git a/build/rust/gni_impl/BUILD.gn b/build/rust/gni_impl/BUILD.gn
 diff --git a/build/rust/gni_impl/rustc_print_cfg.py b/build/rust/gni_impl/rustc_print_cfg.py
 --- a/build/rust/gni_impl/rustc_print_cfg.py
 +++ b/build/rust/gni_impl/rustc_print_cfg.py
-@@ -37,6 +37,8 @@
+@@ -37,6 +37,10 @@
    # output of `--print-cfg`.  If so, then consider also passing extra `args`
    # (derived from `rustflags` maybe?).
    args = [rustc_path, "--print=cfg", f"--target={target}"]
-+  if target.endswith('.json'):
-+    args.append('-Zunstable-options')
++  if os.path.splitext(target)[1] == '.json':
++    if not os.path.isfile(target):
++      raise FileNotFoundError(target)
++    args.insert(1, '-Zunstable-options')
  
    os.makedirs(os.path.dirname(output_path), exist_ok=True)
    with open(output_path, 'w') as output_file:
@@ -338,153 +326,78 @@ diff --git a/build/rust/known-target-triples.txt b/build/rust/known-target-tripl
  armv7s-apple-ios
  i386-apple-ios
  i686-linux-android
-diff --git a/build/rust/targets/armv7-apple-ios.json b/build/rust/targets/armv7-apple-ios.json
-new file mode 100644
---- /dev/null
-+++ b/build/rust/targets/armv7-apple-ios.json
-@@ -0,0 +1,40 @@
-+{
-+  "abi-return-struct-as-int": true,
-+  "arch": "arm",
-+  "archive-format": "darwin",
-+  "binary-format": "mach-o",
-+  "cpu": "cortex-a8",
-+  "crt-objects-fallback": "false",
-+  "data-layout": "e-m:o-p:32:32-Fi8-f64:32:64-v64:32:64-v128:32:128-a:0:32-n32-S32",
-+  "debuginfo-kind": "dwarf-dsym",
-+  "dll-suffix": ".dylib",
-+  "dynamic-linking": true,
-+  "eh-frame-header": false,
-+  "emit-debug-gdb-scripts": false,
-+  "features": "+v7,+vfp3,+neon",
-+  "frame-pointer": "always",
-+  "function-sections": false,
-+  "has-rpath": true,
-+  "has-thread-local": false,
-+  "is-like-darwin": true,
-+  "link-env": [ "ZERO_AR_DATE=1" ],
-+  "link-env-remove": [ "MACOSX_DEPLOYMENT_TARGET" ],
-+  "linker-flavor": "darwin-cc",
-+  "linker-is-gnu": false,
-+  "lld-flavor": "darwin",
-+  "llvm-floatabi": "hard",
-+  "llvm-target": "armv7-apple-ios",
-+  "max-atomic-width": 64,
-+  "metadata": {
-+    "description": "ARMv7-A (Cortex-A8) iOS: Yoko's 32-bit target",
-+    "host_tools": false,
-+    "std": true,
-+    "tier": 3
-+  },
-+  "os": "ios",
-+  "split-debuginfo": "packed",
-+  "supported-split-debuginfo": [ "packed", "unpacked", "off" ],
-+  "target-family": [ "unix" ],
-+  "target-pointer-width": 32,
-+  "vendor": "apple"
-+}
 diff --git a/build/toolchain/apple/linker_driver.py b/build/toolchain/apple/linker_driver.py
 --- a/build/toolchain/apple/linker_driver.py
 +++ b/build/toolchain/apple/linker_driver.py
-@@ -7,6 +7,7 @@
- import os
+@@ -8,4 +8,5 @@
  import os.path
  import re
 +import shlex
  import shutil
  import subprocess
- import sys
-@@ -149,8 +150,11 @@
-         self._linker_driver_actions = {}
+@@ -150,5 +151,9 @@
          self._linker_driver_pre_actions = {}
          self._compiler_driver_args = []
-+        weak_frameworks = False
++        legacy = False
          for index, arg in enumerate(self._args[1:]):
--            if arg.startswith(LINKER_DRIVER_COMPILER_ARG_PREFIX):
 +            if arg == LINKER_DRIVER_ARG_PREFIX + 'legacy_weak_frameworks':
-+                weak_frameworks = True
-+            elif arg.startswith(LINKER_DRIVER_COMPILER_ARG_PREFIX):
++                legacy = True
++                continue
+             if arg.startswith(LINKER_DRIVER_COMPILER_ARG_PREFIX):
                  assert not self._driver_path
-                 self._driver_path = arg[len(LINKER_DRIVER_COMPILER_ARG_PREFIX
-                                             ):]
-@@ -180,6 +184,11 @@
-         # `-LinkWrapper,add-whole-archive`.
-         self._compiler_driver_args = whole_archive.wrap_with_whole_archive(
-             self._compiler_driver_args, is_apple=True)
-+        self._compiler_driver_args = _without_empty_archives(
-+            self._compiler_driver_args)
-+        if weak_frameworks:
-+            self._compiler_driver_args = _with_weak_frameworks(
-+                self._compiler_driver_args)
- 
-         linker_driver_outputs = [self._get_linker_output()]
- 
-@@ -540,6 +549,65 @@
-     return paths
- 
- 
-+def _empty_archive(path):
-+    """True for the eight-byte "!<arch>\n" alink writes for an empty archive.
-+
-+    The cctools ld64 used on a non-Mac host rejects the file; lld and Xcode's
-+    ld are content to leave it out.
-+    """
-+    return (path.endswith('.a') and os.path.isfile(path) and
-+            os.path.getsize(path) == 8)
+@@ -198,7 +203,7 @@
+
+             # Run the linker by invoking the compiler driver.
+-            subprocess.check_call([self._driver_path] +
+-                                  self._compiler_driver_args,
+-                                  env=env)
++            with tempfile.TemporaryDirectory(prefix='apple-link-') as staging:
++                inputs = _link_inputs(self._compiler_driver_args, staging, legacy)
++                subprocess.check_call([self._driver_path, *inputs], env=env)
+
+             # Run the linker driver actions, in the order specified by the
+@@ -541,4 +546,41 @@
+
+
++def _archive_has_no_members(path):
++    # cctools rejects the bare ar header. leave malformed archives for ld
++    if not path.endswith('.a') or not os.path.isfile(path):
++        return False
++    with open(path, 'rb') as archive:
++        return archive.read(9) == b'!<arch>\n'
 +
 +
-+def _filter_response_files(args, tokens_hook):
-+    """Applies |tokens_hook| to every response file the link names."""
-+    result = []
-+    for arg in args:
-+        if arg.startswith('@') and os.path.isfile(arg[1:]):
-+            with open(arg[1:]) as handle:
-+                tokens = shlex.split(handle.read())
-+            changed = tokens_hook(tokens)
-+            if changed != tokens:
-+                rewritten = arg[1:] + '.linker_driver'
-+                with open(rewritten, 'w') as handle:
-+                    handle.write(' '.join(shlex.quote(token) for token in changed))
-+                arg = '@' + rewritten
-+        result.append(arg)
-+    return result
-+
-+
-+def _without_empty_archives(args):
-+    def keep(tokens):
-+        return [token for token in tokens if not _empty_archive(token)]
-+    return _filter_response_files([arg for arg in args
-+                                   if not _empty_archive(arg)], keep)
-+
-+
-+def _weak_framework_tokens(tokens):
-+    result = []
-+    index = 0
-+    while index < len(tokens):
-+        if (tokens[index] == '-framework' and index + 1 < len(tokens) and
-+                not tokens[index + 1].startswith('-')):
-+            result += ['-weak_framework', tokens[index + 1]]
-+            index += 2
++def _link_tokens(words, legacy):
++    for index, word in enumerate(words):
++        if _archive_has_no_members(word):
 +            continue
-+        result.append(tokens[index])
-+        index += 1
-+    return result
++        if (legacy and word == '-framework' and index + 1 < len(words)
++                and not words[index + 1].startswith('-')):
++            yield '-weak_framework'
++        else:
++            yield word
 +
 +
-+def _with_weak_frameworks(args):
-+    """Links every framework weakly.
-+
-+    A binary linked for an older iOS than its framework stubs: a framework the
-+    system does not have must be absent rather than a load-time failure. Calls
-+    then read zero for a function or nil for a class and the embedder checks.
-+    """
-+    return _filter_response_files(
-+        _weak_framework_tokens(args), _weak_framework_tokens)
++def _link_inputs(arguments, staging, legacy):
++    # a response file can be shared by concurrent links
++    for index, word in enumerate(_link_tokens(arguments, legacy)):
++        if not word.startswith('@') or not os.path.isfile(word[1:]):
++            yield word
++            continue
++        with open(word[1:], encoding='utf-8') as response:
++            original = shlex.split(response.read())
++        rewritten = list(_link_tokens(original, legacy))
++        if original == rewritten:
++            yield word
++            continue
++        path = os.path.join(staging, str(index) + '.rsp')
++        with open(path, 'w', encoding='utf-8') as response:
++            response.write(shlex.join(rewritten))
++        yield '@' + path
 +
 +
  def _remove_path(path):
      """Removes the file or directory at |path| if it exists."""
-     if os.path.exists(path):
 diff --git a/build/toolchain/apple/toolchain.gni b/build/toolchain/apple/toolchain.gni
 --- a/build/toolchain/apple/toolchain.gni
 +++ b/build/toolchain/apple/toolchain.gni

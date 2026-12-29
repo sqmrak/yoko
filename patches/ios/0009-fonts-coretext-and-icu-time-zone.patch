@@ -121,14 +121,55 @@ diff --git a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp b/third_party/skia
 diff --git a/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp b/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp
 --- a/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp
 +++ b/third_party/skia/src/utils/mac/SkCreateCGImageRef.cpp
-@@ -307,6 +307,10 @@
+@@ -306,11 +306,10 @@
+
  CGColorSpaceRef SkCreateCGColorSpace(const SkColorSpace* space) {
-     // Initialize result to sRGB. We will use this as the fallback on failure.
-     CGColorSpaceRef cgSRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-+    if (!cgSRGB) {
-+        // No named sRGB before iOS 9; the screen's own RGB is the closest.
-+        cgSRGB = CGColorSpaceCreateDeviceRGB();
-+    }
- 
-     // Early-out of this is sRGB (or nullptr defaulting to sRGB).
-     if (!space || space->isSRGB()) {
+-    // Initialize result to sRGB. We will use this as the fallback on failure.
+-    CGColorSpaceRef cgSRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+-
+-    // Early-out of this is sRGB (or nullptr defaulting to sRGB).
+-    if (!space || space->isSRGB()) {
+-        return cgSRGB;
+-    }
++    SkUniqueCFRef<CGColorSpaceRef> fallback(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
++    // iOS 5 cannot construct a named sRGB space
++    if (!fallback)
++        fallback.reset(CGColorSpaceCreateDeviceRGB());
++    if (!space || space->isSRGB())
++        return fallback.release();
+
+     // Create an SkData with the ICC profile.
+@@ -320,22 +319,14 @@
+     space->toXYZD50(&to_xyzd50);
+     sk_sp<SkData> iccData = SkWriteICCProfile(fn, to_xyzd50);
+-    if (!iccData) {
+-        return cgSRGB;
+-    }
+-
+-    // Create a CGColorSpaceRef from that ICC data.
+-    const size_t kNumComponents = 3;
+-    const CGFloat kComponentRanges[6] = {0, 1, 0, 1, 0, 1};
+-    SkUniqueCFRef<CGDataProviderRef> iccDataProvider(SkCreateCGDataProvider(iccData));
+-    CGColorSpaceRef result = CGColorSpaceCreateICCBased(
+-            kNumComponents, kComponentRanges, iccDataProvider.get(), cgSRGB);
+-    if (!result) {
+-        return cgSRGB;
+-    }
+-
+-    // We will not be returning |cgSRGB|, so free it now.
+-    CFRelease(cgSRGB);
+-    cgSRGB = nullptr;
+-
+-    return result;
++    if (!iccData)
++        return fallback.release();
++
++    SkUniqueCFRef<CGDataProviderRef> provider(SkCreateCGDataProvider(iccData));
++    if (!provider)
++        return fallback.release();
++
++    constexpr CGFloat ranges[] = {0, 1, 0, 1, 0, 1};
++    CGColorSpaceRef profile = CGColorSpaceCreateICCBased(3, ranges, provider.get(),
++                                                         fallback.get());
++    return profile ? profile : fallback.release();
+ }

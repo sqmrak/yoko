@@ -14,16 +14,14 @@ diff --git a/mojo/core/channel.cc b/mojo/core/channel.cc
 diff --git a/net/base/apple/url_conversions.mm b/net/base/apple/url_conversions.mm
 --- a/net/base/apple/url_conversions.mm
 +++ b/net/base/apple/url_conversions.mm
-@@ -58,7 +58,8 @@
+@@ -57,5 +57,6 @@
+   // dataRepresentation. Narrowly scope this workaround to the "about:" scheme
    // to avoid encoding issues.
-   if (base::FeatureList::IsEnabled(features::kUseNSURLDataForGURLConversion)) {
+-  if (base::FeatureList::IsEnabled(features::kUseNSURLDataForGURLConversion)) {
++  if ([url respondsToSelector:@selector(dataRepresentation)] &&
++      base::FeatureList::IsEnabled(features::kUseNSURLDataForGURLConversion)) {
      NSString* scheme = url.scheme;
--    if (scheme && [scheme caseInsensitiveCompare:@"about"] == NSOrderedSame) {
-+    if (scheme && [scheme caseInsensitiveCompare:@"about"] == NSOrderedSame &&
-+        [url respondsToSelector:@selector(dataRepresentation)]) {
-       NSData* data = [url dataRepresentation];
-       if (data && data.length > 0) {
-         return GURL(std::string_view(reinterpret_cast<const char*>(data.bytes),
+     if (scheme && [scheme caseInsensitiveCompare:@"about"] == NSOrderedSame) {
 diff --git a/net/base/platform_mime_util_apple.mm b/net/base/platform_mime_util_apple.mm
 --- a/net/base/platform_mime_util_apple.mm
 +++ b/net/base/platform_mime_util_apple.mm
@@ -54,32 +52,41 @@ diff --git a/net/socket/socket_apple.h b/net/socket/socket_apple.h
 diff --git a/third_party/cpuinfo/src/src/arm/mach/init.c b/third_party/cpuinfo/src/src/arm/mach/init.c
 --- a/third_party/cpuinfo/src/src/arm/mach/init.c
 +++ b/third_party/cpuinfo/src/src/arm/mach/init.c
-@@ -397,6 +397,20 @@
- 	 * possible. Otherwise, fallback to hardcoded set of CPUs with known
- 	 * support.
- 	 */
+@@ -83,2 +83,17 @@
+
 +#if CPUINFO_ARCH_ARM
-+	/*
-+	 * Every 32-bit iOS device is an ARMv7 with VFPv3 and NEON; the A6's
-+	 * Swift also has integer division. The sysctls below exist only for
-+	 * 64-bit parts.
-+	 */
-+	cpuinfo_isa.thumb = cpuinfo_isa.thumb2 = true;
-+	cpuinfo_isa.armv5e = cpuinfo_isa.armv6 = cpuinfo_isa.armv6k = true;
-+	cpuinfo_isa.armv7 = true;
-+	cpuinfo_isa.vfpv2 = cpuinfo_isa.vfpv3 = cpuinfo_isa.d32 = true;
-+	cpuinfo_isa.neon = true;
-+	cpuinfo_isa.idiv =
-+		get_sys_info_by_name("hw.cpusubtype") == CPU_SUBTYPE_ARM_V7S;
++/* armv7 has NEON but cannot execute ARMv8 crypto instructions */
++struct cpuinfo_arm_isa cpuinfo_isa = {
++	.armv5e = true,
++	.armv6 = true,
++	.armv6k = true,
++	.armv7 = true,
++	.thumb = true,
++	.thumb2 = true,
++	.neon = true,
++	.d32 = true,
++	.vfpv2 = true,
++	.vfpv3 = true,
++};
 +#else
- 	cpuinfo_isa.atomics = get_sys_info_by_name("hw.optional.arm.FEAT_LSE") != 0;
- 	if (!cpuinfo_isa.atomics) {
- 		// Mandatory in ARMv8.1-A, list only cores released before iOS
-@@ -493,6 +507,7 @@
- 	cpuinfo_isa.sme_f16f16 = get_sys_info_by_name("hw.optional.arm.FEAT_SME_F16F16") != 0;
- 
+ struct cpuinfo_arm_isa cpuinfo_isa = {
+@@ -90,2 +105,3 @@
+ };
++#endif
+
+@@ -392,3 +408,8 @@
+
+-	const uint32_t cpu_family = get_sys_info_by_name("hw.cpufamily");
++#if CPUINFO_ARCH_ARM
++	const uint32_t subtype = get_sys_info_by_name("hw.cpusubtype");
++	cpuinfo_isa.idiv = (subtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM_V7S;
++#endif
++	const uint32_t cpu_family = get_sys_info_by_name("hw.cpufamily");
++#if CPUINFO_ARCH_ARM64
+
+@@ -494,4 +515,5 @@
+
  	cpuinfo_isa.smelen = get_sys_info_by_name("hw.optional.arm.sme_max_svl_b");
-+#endif /* CPUINFO_ARCH_ARM */
- 
++#endif
+
  	uint32_t num_clusters = 1;
- 	for (uint32_t i = 0; i < mach_topology.cores; i++) {
