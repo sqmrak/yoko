@@ -54,3 +54,31 @@ it shares the process command line and uses the host's [data paths](data.md).
 to change the engine, use the [engine toolchain](build.md) and run
 `meow build web-armv7 web-arm64`. each target writes the header, library
 and data to `build/lib/web/<arch>/`.
+
+## external data and scripts
+
+call `startEngineWithBundle:` with a resource bundle containing
+`icudtl.dat` and `content_shell.pak` before creating the first view.
+the first successful start selects the data for the whole process.
+
+set the non-retained `delegate` before navigation and clear it before
+releasing the host. use `loadHTML:baseURL:` for up to 1 MiB of UTF-8 HTML.
+`addDocumentScript:` registers a script for future documents, including
+subframes. check the frame and origin in the script. `evaluateScript:`
+sends JavaScript to the current page. both return whether the command
+was sent.
+
+the delegate receives navigation results and main-frame HTTPS console
+messages prefixed with `yoko:`. messages are untrusted page input.
+check the supplied URL and validate the payload before acting on it.
+
+## rootless package
+
+run `meow build web-arm64` and then `meow build sdk-rootless`. to package
+a prebuilt arm64 SDK, point `YOKO_WEB_ARM64` at the directory containing
+the library, `content_shell.pak` and `icudtl.dat`.
+
+the package `com.sqmrak.yoko.sdk` installs the signed library and data
+in `/var/jb/usr/lib/Yoko.bundle`. the host needs permission to read the
+bundle and load the library. installing the package does not change
+the sandbox of the host.

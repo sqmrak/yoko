@@ -1,6 +1,13 @@
 #import "yoko_ios/YKWebView.h"
 #import "yoko_ios/shell/yk_browser.h"
 
+#include "base/base64.h"
+#include "net/base/net_errors.h"
+#include "base/apple/bundle_locations.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_client.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents_observer.h"
 #include <memory>
 #include <utility>
 
@@ -43,22 +50,107 @@ int StartContent(int argc, const char **argv) {
     return context ? 0 : 1;
 }
 
+class PageClient final : public content::WebContentsObserver,
+                         public content::DevToolsAgentHostClient {
+public:
+    PageClient(content::WebContents *page, YKWebView *view)
+        : WebContentsObserver(page), view_(view) {}
+
+    ~PageClient() override {
+        if (agent_)
+            agent_->DetachClient(this);
+    }
+
+    bool Send(NSString *method, NSString *key, NSString *script) {
+        if (!script.length)
+            return false;
+        if (!agent_) {
+            auto agent = content::DevToolsAgentHost::GetOrCreateFor(web_contents());
+            if (!agent || !agent->AttachClient(this))
+                return false;
+            agent_ = agent;
+        }
+        NSDictionary *command = @{@"id": @(++sequence_), @"method": method,
+                                  @"params": @{key: script}};
+        NSData *json = [NSJSONSerialization dataWithJSONObject:command options:0 error:NULL];
+        if (!json)
+            return false;
+        agent_->DispatchProtocolMessage(this, base::span<const uint8_t>(
+            static_cast<const uint8_t *>(json.bytes), json.length));
+        return true;
+    }
+
+    void DispatchProtocolMessage(content::DevToolsAgentHost *,
+                                 base::span<const uint8_t> bytes) override {
+        NSData *data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+        NSDictionary *reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if ([reply objectForKey:@"error"])
+            [view_.delegate yokoViewFailed:view_];
+    }
+
+    void AgentHostClosed(content::DevToolsAgentHost *) override {
+        agent_.reset();
+    }
+
+    void DidStartLoading() override { failed_ = false; }
+
+    void DidFailLoad(content::RenderFrameHost *frame, const GURL &, int code) override {
+        if (frame == web_contents()->GetPrimaryMainFrame() && code != net::ERR_ABORTED) {
+            failed_ = true;
+            [view_.delegate yokoViewFailed:view_];
+        }
+    }
+
+    void DidStopLoading() override {
+        if (failed_)
+            return;
+        const GURL &url = web_contents()->GetVisibleURL();
+        if (url.SchemeIsHTTPOrHTTPS())
+            [view_.delegate yokoView:view_
+                         finishedURL:[NSURL URLWithString:base::SysUTF8ToNSString(url.spec())]
+                               title:base::SysUTF16ToNSString(web_contents()->GetTitle())];
+    }
+
+    void OnDidAddMessageToConsole(content::RenderFrameHost *frame,
+        blink::mojom::ConsoleMessageLevel, const std::u16string &message,
+        int32_t, const std::u16string &, const std::optional<std::u16string> &) override {
+        if (frame != web_contents()->GetPrimaryMainFrame() ||
+            !frame->GetLastCommittedURL().SchemeIs("https") ||
+            message.size() > 32768 || !message.starts_with(u"yoko:"))
+            return;
+        [view_.delegate yokoView:view_ receivedMessage:base::SysUTF16ToNSString(message.substr(5))
+                     fromURL:[NSURL URLWithString:base::SysUTF8ToNSString(frame->GetLastCommittedURL().spec())]];
+    }
+
+private:
+    YKWebView *view_;
+    scoped_refptr<content::DevToolsAgentHost> agent_;
+    int sequence_ = 0;
+    bool failed_ = false;
+};
+
 }  // namespace
 
 @implementation YKWebView {
     std::unique_ptr<content::WebContents> _page;
+    std::unique_ptr<PageClient> _client;
 }
 
 + (BOOL)startEngine {
+    return [self startEngineWithBundle:[NSBundle mainBundle]];
+}
+
++ (BOOL)startEngineWithBundle:(NSBundle *)bundle {
     if (![NSThread isMainThread])
         return NO;
     static BOOL started;
     if (started)
         return context != nullptr;
-    NSBundle *bundle = [NSBundle mainBundle];
+
     if (![bundle pathForResource:@"content_shell" ofType:@"pak"] ||
         ![bundle pathForResource:@"icudtl" ofType:@"dat"])
         return NO;
+    base::apple::SetOverrideFrameworkBundle(bundle);
     started = YES;
     [YKBrowserController useHostWindow];
     char name[] = "yoko";
@@ -82,6 +174,7 @@ int StartContent(int argc, const char **argv) {
         [self release];
         return nil;
     }
+    _client = std::make_unique<PageClient>(_page.get(), self);
     view.frame = self.bounds;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self addSubview:view];
@@ -99,11 +192,27 @@ int StartContent(int argc, const char **argv) {
 }
 
 - (void)dealloc {
+    _client.reset();
     if (_page) {
         [_page->GetNativeView().Get() removeFromSuperview];
         _page.reset();
     }
     [super dealloc];
+}
+
+- (BOOL)loadHTML:(NSData *)html baseURL:(NSURL *)url {
+    if (!html.length || html.length > 1024 * 1024 || !url)
+        return NO;
+    GURL address(base::SysNSStringToUTF8(url.absoluteString));
+    if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS())
+        return NO;
+    auto bytes = base::span<const uint8_t>(static_cast<const uint8_t *>(html.bytes), html.length);
+    GURL data("data:text/html;charset=utf-8;base64," + base::Base64Encode(bytes));
+    content::NavigationController::LoadURLParams params(data);
+    params.load_type = content::NavigationController::LOAD_TYPE_DATA;
+    params.base_url_for_data_url = address;
+    params.virtual_url_for_special_cases = address;
+    return !!_page->GetController().LoadURLWithParams(params);
 }
 
 - (BOOL)loadURL:(NSURL *)url {
@@ -115,6 +224,14 @@ int StartContent(int argc, const char **argv) {
     content::NavigationController::LoadURLParams params(address);
     params.transition_type = ui::PAGE_TRANSITION_TYPED;
     return !!_page->GetController().LoadURLWithParams(params);
+}
+
+- (BOOL)addDocumentScript:(NSString *)script {
+    return _client->Send(@"Page.addScriptToEvaluateOnNewDocument", @"source", script);
+}
+
+- (BOOL)evaluateScript:(NSString *)script {
+    return _client->Send(@"Runtime.evaluate", @"expression", script);
 }
 
 - (BOOL)canGoBack {
