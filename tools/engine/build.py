@@ -192,6 +192,27 @@ def render_args(engine, slice_name):
     return text
 
 
+def armv7_target(rustc):
+    command = [rustc, "-Zunstable-options", "--print", "target-spec-json",
+               "--target", "armv7s-apple-ios"]
+    try:
+        spec = json.loads(subprocess.check_output(command, text=True))
+    except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        raise BuildError("cannot read the armv7s iOS target from %s: %s" % (rustc, error)) from error
+    if (not isinstance(spec, dict) or spec.get("arch") != "arm" or
+            spec.get("os") != "ios" or str(spec.get("target-pointer-width")) != "32" or
+            not spec.get("data-layout")):
+        raise BuildError("%s returned an invalid armv7s iOS target" % rustc)
+
+    # armv7s permits integer division and VFPv4, both absent on early armv7
+    spec["llvm-target"] = "armv7-apple-ios"
+    spec["cpu"] = "cortex-a8"
+    spec["features"] = "+v7,+vfp3,+neon"
+    spec["has-thread-local"] = False
+    spec.pop("metadata", None)
+    return json.dumps(spec, indent=2, sort_keys=True) + "\n"
+
+
 def write_args(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file() and path.read_text(encoding="utf-8") == text:
@@ -285,6 +306,8 @@ def build_slice(engine, slice_name, args):
             )
         return
 
+    if slice_name == "armv7":
+        write_args(engine.src / "build/rust/armv7-apple-ios.json", armv7_target(engine.rustc))
     changed = write_args(out_dir / "args.gn", text)
     if changed:
         print("yoko: wrote %s" % (out_dir / "args.gn"))

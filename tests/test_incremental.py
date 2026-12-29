@@ -89,6 +89,23 @@ class ProfileArguments(unittest.TestCase):
             with self.assertRaises(pgo.PgoError):
                 pgo.verify(path, "arm64")
 
+    def test_armv7_target(self):
+        target = {"arch": "arm", "os": "ios", "target-pointer-width": 32,
+                  "data-layout": "darwin", "cpu": "swift", "features": "+vfp4",
+                  "has-thread-local": True}
+        with patch.object(subprocess, "check_output", return_value=json.dumps(target)) as read:
+            spec = json.loads(build.armv7_target("rustc"))
+            self.assertIn("armv7s-apple-ios", read.call_args.args[0])
+        self.assertEqual(spec["data-layout"], "darwin")
+        self.assertEqual(spec["llvm-target"], "armv7-apple-ios")
+        self.assertEqual(spec["cpu"], "cortex-a8")
+        self.assertNotIn("vfp4", spec["features"])
+        self.assertFalse(spec["has-thread-local"])
+        for result in ("invalid", "[]", json.dumps(dict(target, arch="aarch64"))):
+            with patch.object(subprocess, "check_output", return_value=result):
+                with self.assertRaises(build.BuildError):
+                    build.armv7_target("rustc")
+
     def test_slice_profiles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
