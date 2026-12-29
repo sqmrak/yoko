@@ -1,0 +1,11 @@
+Package: com.sqmrak.yoko.sdk
+Name: yoko SDK
+Version: 1.2.0-stable
+Architecture: iphoneos-arm64
+Description: YKWebView and Chromium resources for rootless iOS
+Maintainer: sqmrak
+Author: sqmrak
+Section: Libraries
+Priority: optional
+License: GPL-3.0-only
+Depends: firmware (>= 15.0)

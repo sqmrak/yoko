@@ -14,6 +14,7 @@
 default = ["yoko-armv7", "yoko-arm64", "yoko-armv7-ipa", "yoko-arm64-ipa", "ipa", "ipa-filza", "ipa-trollstore", "test"]
 
 [vars]
+WEB_ARM64 = "${YOKO_WEB_ARM64:-build/lib/web/arm64}"
 ENGINE_WORK = "${YOKO_ENGINE_WORK:-${root}/build/engine}"
 ENGINE_SRC = "${YOKO_ENGINE_SRC:-${ENGINE_WORK}/chromium}"
 ENGINE_DL = "${YOKO_ENGINE_DL:-${ENGINE_WORK}/dl}"
@@ -441,3 +442,35 @@ needs = ["engine-arm64"]
 inputs = ["${ENGINE_WORK}/optimized/arm64.*", "args/ios-arm64.gn", "tools/engine/build.py", "tools/engine/common.py", "${ENGINE_WORK}/setup.json", "${ENGINE_SRC}/.yoko-prepared", "patches/ios/*", "engine/yoko_ios/**/*", "patches/ios/manifest.txt"]
 outputs = ["build/lib/web/arm64/libyoko.dylib", "build/lib/web/arm64/YKWebView.h", "build/lib/web/arm64/content_shell.pak", "build/lib/web/arm64/icudtl.dat"]
 env = { YOKO_ORDER_FILE_ARM64 = "${YOKO_ORDER_FILE_ARM64:-${YOKO_ORDER_FILE:-${ENGINE_WORK}/optimized/arm64.order}}", YOKO_PGO_PROFILE_ARM64 = "${YOKO_PGO_PROFILE_ARM64:-${YOKO_PGO_PROFILE:-${ENGINE_WORK}/optimized/arm64.profdata}}", YOKO_PGO = "${YOKO_PGO:-off}", YOKO_ORDER = "${YOKO_ORDER:-off}", YOKO_ENGINE_WORK = "${ENGINE_WORK}", YOKO_ENGINE_SRC = "${ENGINE_SRC}", YOKO_ENGINE_DL = "${ENGINE_DL}", YOKO_ENGINE_ARTIFACTS = "${ARTIFACTS}", YOKO_THEOS = "${THEOS}", YOKO_LDID = "${LDID}", YOKO_LIPO = "${LIPO}" }
+
+# package the arm64 output of meow build web-arm64
+[step.sign-sdk]
+inputs = ["${WEB_ARM64}/libyoko.dylib"]
+outputs = ["build/sdk-signed/libyoko.dylib"]
+run = [["install", "-Dm755", "${WEB_ARM64}/libyoko.dylib", "build/sdk-signed/libyoko.dylib"],
+       ["${LDID}", "-S", "build/sdk-signed/libyoko.dylib"]]
+
+[deb.sdk-rootless]
+output = "${PACKAGES}/Yoko-v${field:packaging/sdk/control:Version}-sdk.deb"
+control = "packaging/sdk/control"
+needs = ["sign-sdk"]
+forbid_setuid = true
+require_exec = ["var/jb/usr/lib/Yoko.bundle/libyoko.dylib"]
+require = ["var/jb/usr/lib/Yoko.bundle/Info.plist", "var/jb/usr/lib/Yoko.bundle/content_shell.pak", "var/jb/usr/lib/Yoko.bundle/icudtl.dat"]
+
+[[deb.sdk-rootless.file]]
+from = "build/sdk-signed/libyoko.dylib"
+to = "var/jb/usr/lib/Yoko.bundle/libyoko.dylib"
+mode = "755"
+
+[[deb.sdk-rootless.file]]
+from = "packaging/sdk/Info.plist"
+to = "var/jb/usr/lib/Yoko.bundle/Info.plist"
+
+[[deb.sdk-rootless.file]]
+from = "${WEB_ARM64}/content_shell.pak"
+to = "var/jb/usr/lib/Yoko.bundle/content_shell.pak"
+
+[[deb.sdk-rootless.file]]
+from = "${WEB_ARM64}/icudtl.dat"
+to = "var/jb/usr/lib/Yoko.bundle/icudtl.dat"
