@@ -1,231 +1,212 @@
 diff --git a/content/browser/renderer_host/web_menu_runner_ios.mm b/content/browser/renderer_host/web_menu_runner_ios.mm
 --- a/content/browser/renderer_host/web_menu_runner_ios.mm
 +++ b/content/browser/renderer_host/web_menu_runner_ios.mm
-@@ -4,6 +4,8 @@
- 
+@@ -5,4 +5,7 @@
  #import "content/browser/renderer_host/web_menu_runner_ios.h"
- 
+
++#include <climits>
 +#include <vector>
 +
  #include "base/strings/sys_string_conversions.h"
- 
- @interface UIContextMenuInteraction ()
-@@ -13,6 +15,134 @@
- @interface WebMenuRunner () <UIContextMenuInteractionDelegate>
+
+@@ -14,5 +17,151 @@
  @end
- 
-+// keep Blink indices across separators and optgroup headers
-+struct YKMenuRow {
-+  NSString* label;
-+  NSInteger index;
+
++namespace {
++
++struct SelectRow {
++  NSString* text;
++  int item;
 +  bool enabled;
 +};
 +
-+struct YKMenuSection {
-+  NSString* title;
-+  std::vector<YKMenuRow> rows;
++struct OptionGroup {
++  NSString* heading;
++  std::vector<SelectRow> rows;
 +};
++
++}  // namespace
++
 +@interface YKSelectTableController : UITableViewController
-+- (instancetype)initWithItems:(const std::vector<blink::mojom::MenuItemPtr>&)items
-+                selectedIndex:(size_t)selectedIndex
-+                         done:(void (^)(NSInteger index))done;
-+- (void)cancelSelection;
++- (instancetype)initWithOptions:(const std::vector<blink::mojom::MenuItemPtr>&)options
++                         active:(int)active
++                       delegate:(base::WeakPtr<content::MenuInteractionDelegate>)delegate;
++- (void)openFrom:(UIView*)source;
++- (void)closeWithChoice:(int)choice;
 +@end
 +
 +@implementation YKSelectTableController {
-+  std::vector<YKMenuSection> _sections;
-+  NSIndexPath* _selection;
-+  void (^_completion)(NSInteger);
++  BOOL _finished;
++  base::WeakPtr<content::MenuInteractionDelegate> _target;
++  std::vector<OptionGroup> _groups;
++  NSIndexPath* _checked;
 +}
 +
-+- (instancetype)initWithItems:(const std::vector<blink::mojom::MenuItemPtr>&)items
-+                selectedIndex:(size_t)selectedIndex
-+                         done:(void (^)(NSInteger index))done {
-+  self = [super initWithStyle:UITableViewStylePlain];
++- (instancetype)initWithOptions:(const std::vector<blink::mojom::MenuItemPtr>&)options
++                         active:(int)active
++                       delegate:(base::WeakPtr<content::MenuInteractionDelegate>)delegate {
++  self = [super initWithStyle:UITableViewStyleGrouped];
 +  if (!self)
 +    return nil;
-+
-+  _completion = [done copy];
-+  using Type = blink::mojom::MenuItem::Type;
-+  bool startSection = true;
-+  for (size_t i = 0; i < items.size(); ++i) {
-+    const auto& item = items[i];
-+    if (item->type == Type::kSeparator) {
-+      startSection = true;
++  _target = delegate;
++  using Kind = blink::mojom::MenuItem::Type;
++  NSString* heading = nil;
++  OptionGroup* section = nullptr;
++  for (size_t i = 0; i < options.size() && i <= INT_MAX; ++i) {
++    const auto& item = options[i];
++    if (!item)
++      continue;
++    NSString* text = base::SysUTF8ToNSString(item->label.value_or("")) ?: @"";
++    if (item->type == Kind::kGroup || item->type == Kind::kSeparator) {
++      heading = item->type == Kind::kGroup ? text : nil;
++      section = nullptr;
 +      continue;
 +    }
-+    NSString* label = base::SysUTF8ToNSString(item->label.value_or(""));
-+    if (item->type == Type::kGroup || startSection) {
-+      _sections.push_back({item->type == Type::kGroup ? label : nil, {}});
-+      startSection = false;
++    if (!section) {
++      _groups.push_back({heading, {}});
++      section = &_groups.back();
 +    }
-+    if (item->type == Type::kGroup)
-+      continue;
-+    auto& rows = _sections.back().rows;
-+    if (i == selectedIndex) {
-+      _selection = [NSIndexPath indexPathForRow:rows.size()
-+                                     inSection:_sections.size() - 1];
-+    }
-+    rows.push_back({label, static_cast<NSInteger>(i), item->enabled});
++    // the delegate expects the original Blink index including separators
++    const int itemIndex = static_cast<int>(i);
++    if (active == itemIndex)
++      _checked = [NSIndexPath indexPathForRow:section->rows.size() inSection:_groups.size() - 1];
++    section->rows.push_back({text, itemIndex, item->enabled});
 +  }
++  self.navigationItem.rightBarButtonItem =
++      [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
++                                                   target:self action:@selector(cancelSelection:)];
 +  return self;
 +}
-+- (void)viewDidLoad {
-+  [super viewDidLoad];
-+  self.navigationItem.leftBarButtonItem =
-+      [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
-+                                                    target:self
-+                                                    action:@selector(cancelSelection)];
-+}
 +
-+- (void)viewWillAppear:(BOOL)animated {
-+  [super viewWillAppear:animated];
-+  if (_selection)
-+    [self.tableView scrollToRowAtIndexPath:_selection
-+                          atScrollPosition:UITableViewScrollPositionMiddle
-+                                  animated:NO];
-+}
-+
-+- (void)finishWithIndex:(NSInteger)index {
-+  void (^reply)(NSInteger) = _completion;
-+  if (!reply)
++- (void)openFrom:(UIView*)source {
++  UIViewController* host = source.window.rootViewController;
++  while (host.presentedViewController)
++    host = host.presentedViewController;
++  if (!host || _groups.empty()) {
++    dispatch_async(dispatch_get_main_queue(), ^{ [self closeWithChoice:-1]; });
 +    return;
-+  _completion = nil;
-+  UIViewController* parent = self.navigationController.presentingViewController;
-+  if (parent) {
-+    [parent dismissViewControllerAnimated:YES completion:^{ reply(index); }];
-+  } else {
-+    reply(index);
 +  }
-+}
-+- (void)cancelSelection {
-+  [self finishWithIndex:-1];
++  UINavigationController* sheet = [[UINavigationController alloc] initWithRootViewController:self];
++  sheet.modalPresentationStyle = UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad
++      ? UIModalPresentationFormSheet : UIModalPresentationFullScreen;
++  if (@available(iOS 13, *))
++    sheet.modalInPresentation = YES;
++  [host presentViewController:sheet animated:YES completion:^{
++    if (self->_checked)
++      [self.tableView scrollToRowAtIndexPath:self->_checked
++                            atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
++  }];
 +}
 +
-+- (NSInteger)numberOfSectionsInTableView:(UITableView*)tableView {
-+  return _sections.size();
++- (void)closeWithChoice:(int)choice {
++  if (_finished)
++    return;
++  _finished = YES;
++  auto target = _target;
++  _target.reset();
++  void (^notify)(void) = ^{
++    if (target) {
++      if (choice < 0)
++        target->OnMenuCanceled();
++      else
++        target->OnMenuItemSelected(choice);
++    }
++  };
++  UINavigationController* sheet = self.navigationController;
++  if (sheet.presentingViewController)
++    [sheet dismissViewControllerAnimated:YES completion:notify];
++  else
++    notify();
 +}
 +
-+- (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
-+  return _sections[section].rows.size();
++- (void)cancelSelection:(UIBarButtonItem*)sender {
++  [self closeWithChoice:-1];
 +}
 +
-+- (NSString*)tableView:(UITableView*)tableView titleForHeaderInSection:(NSInteger)section {
-+  return _sections[section].title;
++- (NSInteger)numberOfSectionsInTableView:(UITableView*)table {
++  return _groups.size();
 +}
-+- (UITableViewCell*)tableView:(UITableView*)tableView
-+         cellForRowAtIndexPath:(NSIndexPath*)path {
-+  static NSString* const identifier = @"YKSelectCell";
-+  UITableViewCell* cell = [tableView dequeueReusableCellWithIdentifier:identifier];
-+  if (!cell) {
-+    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
-+                                  reuseIdentifier:identifier];
-+  }
-+  const auto& option = _sections[path.section].rows[path.row];
-+  cell.textLabel.text = option.label;
-+  cell.textLabel.enabled = option.enabled;
-+  cell.selectionStyle = option.enabled ? UITableViewCellSelectionStyleBlue
-+                                       : UITableViewCellSelectionStyleNone;
-+  cell.accessoryType = [path isEqual:_selection] ? UITableViewCellAccessoryCheckmark
-+                                                : UITableViewCellAccessoryNone;
++
++- (NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section {
++  return _groups[section].rows.size();
++}
++
++- (NSString*)tableView:(UITableView*)table titleForHeaderInSection:(NSInteger)section {
++  return _groups[section].heading;
++}
++
++- (UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)path {
++  UITableViewCell* cell = [table dequeueReusableCellWithIdentifier:@"option"];
++  if (!cell)
++    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"option"];
++  const SelectRow& row = _groups[path.section].rows[path.row];
++  UILabel* label = cell.textLabel;
++  label.text = row.text;
++  label.enabled = row.enabled;
++  cell.userInteractionEnabled = row.enabled;
++  cell.accessoryType = UITableViewCellAccessoryNone;
++  if ([path isEqual:_checked])
++    cell.accessoryType = UITableViewCellAccessoryCheckmark;
 +  return cell;
 +}
 +
-+- (NSIndexPath*)tableView:(UITableView*)tableView willSelectRowAtIndexPath:(NSIndexPath*)path {
-+  return _sections[path.section].rows[path.row].enabled ? path : nil;
-+}
-+
-+- (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)path {
-+  const auto& option = _sections[path.section].rows[path.row];
-+  if (option.enabled)
-+    [self finishWithIndex:option.index];
++- (void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)path {
++  const SelectRow& row = _groups[path.section].rows[path.row];
++  if (row.enabled)
++    [self closeWithChoice:row.item];
 +}
 +@end
 +
  @implementation WebMenuRunner {
++  YKSelectTableController* _options;
    // The UIView in which the popup menu will be displayed.
    UIView* __weak _view;
-@@ -35,6 +165,9 @@
- 
-   // Delegate to handle menu select/cancel events.
-   base::WeakPtr<content::MenuInteractionDelegate> _delegate;
-+
-+  // Table shown instead of a UIMenu where there is no UIContextMenuInteraction.
-+  YKSelectTableController* __strong _table;
- }
- 
- - (id)initWithDelegate:(base::WeakPtr<content::MenuInteractionDelegate>)delegate
-@@ -48,12 +181,41 @@
-     DCHECK_GE(index, 0);
-     _selectedIndex = static_cast<size_t>(index);
- 
+@@ -44,10 +193,18 @@
+           rightAligned:(BOOL)rightAligned {
+   if ((self = [super init])) {
+-    _delegate = delegate;
+-
+-    DCHECK_GE(index, 0);
+-    _selectedIndex = static_cast<size_t>(index);
+-
 -    [self createMenu:items];
 +    if (@available(iOS 14, *)) {
-+      [self createMenu:items];
-+    } else {
-+      WebMenuRunner* __weak runner = self;
-+      _table = [[YKSelectTableController alloc] initWithItems:items
-+                                                 selectedIndex:_selectedIndex
-+                                                          done:^(NSInteger chosen) {
-+                                                            [runner tableDidFinish:chosen];
-+                                                          }];
++      const bool nativeMenu = [UIContextMenuInteraction
++          instancesRespondToSelector:@selector(_presentMenuAtLocation:)] &&
++          [UIMenu respondsToSelector:@selector(menuWithChildren:)];
++      if (nativeMenu && index >= 0 && static_cast<size_t>(index) < items.size()) {
++        _delegate = delegate;
++        _selectedIndex = static_cast<size_t>(index);
++        [self createMenu:items];
++        return self;
++      }
 +    }
++    _options = [[YKSelectTableController alloc] initWithOptions:items
++                                                        active:index
++                                                      delegate:delegate];
    }
    return self;
- }
- 
+@@ -55,4 +212,8 @@
+
  - (void)showMenuInView:(UIView*)view withBounds:(CGRect)bounds {
-+  if (_table) {
-+    UIViewController* presenter = view.window.rootViewController;
-+    while (presenter.presentedViewController) {
-+      presenter = presenter.presentedViewController;
-+    }
-+    if (!presenter) {
-+      YKSelectTableController* table = _table;
-+      dispatch_async(dispatch_get_main_queue(), ^{
-+        [table cancelSelection];
-+      });
-+      return;
-+    }
-+    UINavigationController* navigation =
-+        [[UINavigationController alloc] initWithRootViewController:_table];
-+    if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) {
-+      navigation.modalPresentationStyle = UIModalPresentationFormSheet;
-+    }
-+    [presenter presentViewController:navigation animated:YES completion:nil];
++  if (_options) {
++    [_options openFrom:view];
 +    return;
 +  }
    _view = view;
    _elementBounds = bounds;
- 
-@@ -70,11 +232,29 @@
- }
- 
+@@ -71,8 +232,12 @@
+
  - (void)dismissMenu {
-+  if (_table) {
-+    [_table cancelSelection];
-+    return;
-+  }
-   [_selectContextMenuInteraction dismissMenu];
+-  [_selectContextMenuInteraction dismissMenu];
++  if (_options)
++    [_options closeWithChoice:-1];
++  else
++    [_selectContextMenuInteraction dismissMenu];
  }
- 
+
  - (void)dealloc {
 -  [_view removeInteraction:_selectContextMenuInteraction];
-+  if (_selectContextMenuInteraction) {
++  if (_selectContextMenuInteraction)
 +    [_view removeInteraction:_selectContextMenuInteraction];
-+  }
-+}
-+
-+// Called once by the table, with the chosen index or -1.
-+- (void)tableDidFinish:(NSInteger)index {
-+  if (!_delegate) {
-+    return;
-+  }
-+  if (index >= 0) {
-+    _delegate->OnMenuItemSelected(static_cast<int>(index));
-+  } else {
-+    _delegate->OnMenuCanceled();
-+  }
  }
- 
- #pragma mark - UIContextMenuInteractionDelegate

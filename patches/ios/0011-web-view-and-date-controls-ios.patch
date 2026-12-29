@@ -1,17 +1,15 @@
 diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
 --- a/components/input/web_input_event_builders_ios.mm
 +++ b/components/input/web_input_event_builders_ios.mm
-@@ -319,7 +319,12 @@
+@@ -319,7 +319,10 @@
      UIEvent* event,
      UIView* view,
      const std::optional<gfx::Vector2dF>& view_offset) {
 -  blink::WebTouchEvent result(type, ModifiersFromEvent(event.modifierFlags),
-+  UIKeyModifierFlags flags = 0;
-+  // older UIEvent instances cannot report hardware key modifiers
-+  if (@available(iOS 13.4, *)) {
-+    flags = event.modifierFlags;
-+  }
-+  blink::WebTouchEvent result(type, ModifiersFromEvent(flags),
++  const auto modifiers = [event respondsToSelector:@selector(modifierFlags)]
++                             ? ModifiersFromEvent(event.modifierFlags)
++                             : ModifiersFromEvent(UIKeyModifierFlags(0));
++  blink::WebTouchEvent result(type, modifiers,
                                ui::EventTimeStampFromSeconds([event timestamp]));
    // TODO(dtapuska): Enable
    //   ui::ComputeEventLatencyOS(event);
@@ -26,14 +24,16 @@ diff --git a/components/viz/common/frame_sinks/external_begin_frame_source_ios.m
  
  #include "base/apple/mach_logging.h"
  #include "base/logging.h"
-@@ -149,10 +150,11 @@
+@@ -149,10 +150,13 @@
                                           .preferred = _preferredRefreshRate}];
      } else if (@available(iOS 10, *)) {
        [_displayLink setPreferredFramesPerSecond:_preferredRefreshRate];
 +    } else {
-+      // Before iOS 10 the rate is the screen's 60 Hz divided by an interval.
-+      _displayLink.frameInterval =
-+          std::max<NSInteger>(1, std::lround(60 / _preferredRefreshRate));
++      // iOS 5 reports seconds per refresh once the link has fired
++      const double tick = _displayLink.duration;
++      const double hz = tick > 0 ? 1.0 / tick : 60.0;
++      const NSInteger steps = std::lround(hz / _preferredRefreshRate);
++      [_displayLink setFrameInterval:std::max<NSInteger>(steps, 1)];
      }
 -
 -    // _displayLink.frameInterval is used on iOS 3-10. However, these are pretty
@@ -41,19 +41,18 @@ diff --git a/components/viz/common/frame_sinks/external_begin_frame_source_ios.m
    }
  }
  
-@@ -169,9 +171,17 @@
+@@ -169,9 +173,16 @@
                 base::TimeTicks::FromMachAbsoluteTime(
                     GetMachTimeFromSeconds(displayLink.timestamp)));
  
 -  // Get the next vsync time.
-+  // iOS 5 through 9 expose the current timestamp and frame interval
-+  // but do not implement targetTimestamp
-+  CFTimeInterval target;
-+  if ([displayLink respondsToSelector:@selector(targetTimestamp)]) {
-+    target = displayLink.targetTimestamp;
-+  } else {
-+    target = displayLink.timestamp +
-+             displayLink.duration * displayLink.frameInterval;
++  CFTimeInterval target = 0;
++  if ([displayLink respondsToSelector:@selector(targetTimestamp)])
++    target = [displayLink targetTimestamp];
++  if (target <= displayLink.timestamp) {
++    const auto ticks = std::max<NSInteger>(1, displayLink.frameInterval);
++    const double period = displayLink.duration;
++    target = displayLink.timestamp + ticks * (period > 0 ? period : 1.0 / 60);
 +  }
    const base::TimeTicks next_vsync_time = base::TimeTicks::FromMachAbsoluteTime(
 -      GetMachTimeFromSeconds(displayLink.targetTimestamp));
@@ -96,112 +95,129 @@ diff --git a/content/browser/date_time_chooser/ios/date_time_chooser_coordinator
 diff --git a/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm b/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm
 --- a/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm
 +++ b/content/browser/date_time_chooser/ios/date_time_chooser_view_controller.mm
-@@ -19,6 +19,9 @@
- @property(nonatomic, assign) NSInteger initTime;
+@@ -20,4 +20,6 @@
  // Updated with the selected date in the date picker
  @property(nonatomic, strong) NSDate* selectedDate;
-+// lay out the picker and toolbar by frame before iOS 9
-+@property(nonatomic, strong) UIDatePicker* framedPicker;
-+@property(nonatomic, strong) UIToolbar* framedToolbar;
++@property(nonatomic, strong) UIDatePicker* picker;
++@property(nonatomic, strong) UIToolbar* actions;
  @end
- 
- @implementation DateTimeChooserViewController
-@@ -59,7 +62,11 @@
-       break;
+
+@@ -60,5 +62,7 @@
      case ui::TextInputType::TEXT_INPUT_TYPE_MONTH:
        initValue = GetDateFromNumberOfMonths(self.initTime);
 -      mode = UIDatePickerModeYearAndMonth;
-+      if (@available(iOS 17.4, *)) {
++      // the picker starts in date mode on systems without month wheels
++      if (@available(iOS 17.4, *))
 +        mode = UIDatePickerModeYearAndMonth;
-+      } else {
-+        mode = UIDatePickerModeDate;
-+      }
        style = UIDatePickerStyleWheels;
        break;
-     case ui::TextInputType::TEXT_INPUT_TYPE_WEEK:
-@@ -76,7 +83,9 @@
- 
+@@ -77,5 +81,10 @@
    datePicker.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
    datePicker.datePickerMode = mode;
 -  datePicker.preferredDatePickerStyle = style;
-+  if (@available(iOS 13.4, *)) {
-+    datePicker.preferredDatePickerStyle = style;
++  if (@available(iOS 14, *)) {
++    [datePicker setPreferredDatePickerStyle:style];
++  } else if (@available(iOS 13.4, *)) {
++    // iOS 13 has no inline calendar
++    [datePicker setPreferredDatePickerStyle:UIDatePickerStyleWheels];
 +  }
- 
+
    [datePicker setDate:initValue animated:FALSE];
-   [datePicker addTarget:self
-@@ -142,6 +151,16 @@
-   // Add the UIBarButtonItem to the UIToolbar
+@@ -121,5 +130,6 @@
+ // --------------------------------------
+ //
+-- (void)viewWillAppear:(BOOL)animated {
++- (void)viewDidLoad {
++  [super viewDidLoad];
+   UIDatePicker* datePicker = [self createUIDatePicker];
+   // Create a ToolBar for buttons.
+@@ -143,19 +153,35 @@
    [toolbar setItems:@[ cancelButton, flexibleSpace, doneButton ]];
- 
-+  if (!NSClassFromString(@"UIStackView")) {
-+    [self.framedPicker removeFromSuperview];
-+    [self.framedToolbar removeFromSuperview];
-+    self.framedPicker = datePicker;
-+    self.framedToolbar = toolbar;
-+    [self.view addSubview:datePicker];
-+    [self.view addSubview:toolbar];
-+    return;
-+  }
-+
-   // Vertical stack view that holds UIDatePicker and buttons.
-   UIStackView* verticalStack =
-       [[UIStackView alloc] initWithArrangedSubviews:@[ datePicker, toolbar ]];
-@@ -159,4 +178,23 @@
-                                       CGRectGetHeight(toolbar.bounds))];
- }
- 
+
+-  // Vertical stack view that holds UIDatePicker and buttons.
+-  UIStackView* verticalStack =
+-      [[UIStackView alloc] initWithArrangedSubviews:@[ datePicker, toolbar ]];
+-  verticalStack.axis = UILayoutConstraintAxisVertical;
+-  verticalStack.spacing = 0;
+-  verticalStack.distribution = UIStackViewDistributionFill;
+-  verticalStack.layoutMarginsRelativeArrangement = YES;
+-  verticalStack.layoutMargins = UIEdgeInsetsMake(0, 0, 0, 0);
+-  verticalStack.translatesAutoresizingMaskIntoConstraints = NO;
+-  [self.view addSubview:verticalStack];
+-  [self.view setBounds:CGRectMake(CGRectGetMinX(datePicker.bounds),
+-                                  CGRectGetMinY(datePicker.bounds),
+-                                  CGRectGetWidth(datePicker.bounds),
+-                                  CGRectGetHeight(datePicker.bounds) +
+-                                      CGRectGetHeight(toolbar.bounds))];
++  self.actions = toolbar;
++  self.picker = datePicker;
++  UIView* panel = self.view;
++  [panel addSubview:self.picker];
++  [panel addSubview:self.actions];
++  CGSize natural = [datePicker sizeThatFits:CGSizeMake(320, CGFLOAT_MAX)];
++  natural.height += kToolBarHeight;
++  if ([self respondsToSelector:@selector(setPreferredContentSize:)])
++    self.preferredContentSize = natural;
++  else
++    self.contentSizeForViewInPopover = natural;
++}
 +
 +- (void)viewDidLayoutSubviews {
 +  [super viewDidLayoutSubviews];
-+  if (!self.framedPicker) {
-+    return;
++  UIView* panel = self.view;
++  UIEdgeInsets edges = UIEdgeInsetsZero;
++  if (@available(iOS 11, *)) {
++    edges = panel.safeAreaInsets;
++  } else if ([self respondsToSelector:@selector(topLayoutGuide)]) {
++    edges.top = self.topLayoutGuide.length;
++    edges.bottom = self.bottomLayoutGuide.length;
 +  }
-+  CGRect bounds = self.view.bounds;
-+  const CGFloat top = [self respondsToSelector:@selector(topLayoutGuide)]
-+                          ? self.topLayoutGuide.length : 0;
-+  bounds.origin.y += top;
-+  bounds.size.height = MAX(0, bounds.size.height - top);
-+  CGFloat pickerHeight = [self.framedPicker sizeThatFits:bounds.size].height;
-+  CGFloat height = MIN(pickerHeight, MAX(0, bounds.size.height - kToolBarHeight));
-+  CGRect picker, rest;
-+  CGRectDivide(bounds, &picker, &rest, height, CGRectMinYEdge);
-+  self.framedPicker.frame = picker;
-+  rest.size.height = MIN(rest.size.height, kToolBarHeight);
-+  self.framedToolbar.frame = rest;
-+}
- @end
++  CGRect area = UIEdgeInsetsInsetRect(panel.bounds, edges);
++  CGFloat available = MAX(0, CGRectGetHeight(area) - kToolBarHeight);
++  CGFloat height = [self.picker sizeThatFits:area.size].height;
++  CGRect calendar, buttons;
++  CGRectDivide(area, &calendar, &buttons, MIN(available, height), CGRectMinYEdge);
++  buttons.size.height = MIN(kToolBarHeight, CGRectGetHeight(buttons));
++  self.actions.frame = buttons;
++  self.picker.frame = calendar;
+ }
+
 diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
 --- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
 +++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,9 @@
  
  #include "content/browser/renderer_host/render_widget_host_view_ios_uiview.h"
  
 +#import <objc/runtime.h>
++#include <cstring>
 +
  #include "base/apple/foundation_util.h"
  #include "base/strings/sys_string_conversions.h"
  #include "components/input/native_web_keyboard_event.h"
-@@ -128,8 +130,12 @@
+@@ -128,8 +131,14 @@
    if (self) {
      _view = view;
      _extendedTextInputTraits = [[IOSExtendedTextInputTraits alloc] init];
 -    text_interaction_ = [[BETextInteraction alloc] init];
 -    [self addInteraction:text_interaction_];
-+    // keep UITextInput on the view when UIKit cannot install
-+    // the BrowserEngineKit interaction introduced in iOS 17.4
 +    if (@available(iOS 17.4, *)) {
-+      text_interaction_ = [[BETextInteraction alloc] init];
-+      [self addInteraction:text_interaction_];
++      // a weak-linked BrowserEngineKit can be absent from the host
++      BETextInteraction* interaction = [BETextInteraction new];
++      if (interaction && [self respondsToSelector:@selector(addInteraction:)]) {
++        [self addInteraction:interaction];
++        text_interaction_ = interaction;
++      }
 +    }
      self.multipleTouchEnabled = YES;
      self.autoresizingMask =
          UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-@@ -323,15 +329,11 @@
-   NSDictionary* userInfo = notification.userInfo;
-   CGRect keyboardFrame = [userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
- 
+@@ -321,18 +330,23 @@
+     return;
+   }
+-  NSDictionary* userInfo = notification.userInfo;
+-  CGRect keyboardFrame = [userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+-
 -  id<UICoordinateSpace> fromCoordinateSpace =
 -      ((UIScreen*)notification.object).coordinateSpace;
 -
@@ -209,33 +225,48 @@ diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
 -      [fromCoordinateSpace convertRect:keyboardFrame
 -                     toCoordinateSpace:window.coordinateSpace];
 -
-+  // before iOS 8 the rotated root view and its window use different axes
-+  UIView* root = window.rootViewController.view ?: self;
-+  CGRect keyboardFrameInRoot = [root convertRect:keyboardFrame fromView:nil];
-   CGFloat visibleHeight =
+-  CGFloat visibleHeight =
 -      CGRectIntersection(keyboardFrameInWindow, window.bounds).size.height;
-+      CGRectIntersection(keyboardFrameInRoot, root.bounds).size.height;
-   CGFloat accessoryHeight = _inputAccessoryContainerView.frame.size.height;
-   _keyboardHeight = std::max(visibleHeight - accessoryHeight, 0.0);
+-  CGFloat accessoryHeight = _inputAccessoryContainerView.frame.size.height;
+-  _keyboardHeight = std::max(visibleHeight - accessoryHeight, 0.0);
++  NSValue* end = [notification.userInfo objectForKey:UIKeyboardFrameEndUserInfoKey];
++  if (![end isKindOfClass:[NSValue class]] ||
++      std::strcmp(end.objCType, @encode(CGRect)) != 0)
++    return;
++  UIScreen* screen = window.screen;
++  if ([notification.object isKindOfClass:[UIScreen class]] && notification.object != screen)
++    return;
++
++  // iOS 5 rotates the content view inside a portrait window
++  UIView* host = window.rootViewController.view ?: self;
++  CGRect frame = end.CGRectValue;
++  if ([screen respondsToSelector:@selector(coordinateSpace)] &&
++      [host respondsToSelector:@selector(convertRect:fromCoordinateSpace:)]) {
++    frame = [host convertRect:frame fromCoordinateSpace:screen.coordinateSpace];
++  } else {
++    frame = [host convertRect:frame fromView:nil];
++  }
++  CGRect covered = CGRectIntersection(host.bounds, frame);
++  _keyboardHeight = CGRectIsEmpty(covered) ? 0 : CGRectGetHeight(covered);
    _view->OnKeyboardVisibilityChanged();
-@@ -345,7 +347,15 @@
+ }
+@@ -345,7 +359,14 @@
    [view addSubview:self];
    view.scrollEnabled = NO;
    // Remove all existing gestureRecognizers since the header might be reused.
 -  for (UIGestureRecognizer* recognizer in view.gestureRecognizers) {
 +  // on iOS 5 UIScrollView can still use a removed recognizer when
 +  // scrollEnabled changes. keep the original recognizers with their owner
-+  static char kDetachedRecognizersKey;
-+  NSArray* detached = [view.gestureRecognizers copy];
-+  if (detached.count && !objc_getAssociatedObject(view, &kDetachedRecognizersKey)) {
-+    objc_setAssociatedObject(view, &kDetachedRecognizersKey, detached,
-+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-+  }
-+  for (UIGestureRecognizer* recognizer in detached) {
++  static char retainedGestures;
++  NSArray* gestures = view.gestureRecognizers;
++  if (gestures.count && !objc_getAssociatedObject(view, &retainedGestures))
++    objc_setAssociatedObject(view, &retainedGestures, gestures,
++                             OBJC_ASSOCIATION_COPY_NONATOMIC);
++  for (UIGestureRecognizer* recognizer in [gestures copy]) {
      [view removeGestureRecognizer:recognizer];
    }
    [view addObserver:self
-@@ -364,6 +374,9 @@
+@@ -364,6 +385,9 @@
    }
  
    _isEditable = isEditable;

@@ -116,17 +116,7 @@ diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
  }
  
  - (ui::CALayerFrameSink*)frameSink {
-@@ -335,8 +267,7 @@
-   CGRect keyboardFrameInRoot = [root convertRect:keyboardFrame fromView:nil];
-   CGFloat visibleHeight =
-       CGRectIntersection(keyboardFrameInRoot, root.bounds).size.height;
--  CGFloat accessoryHeight = _inputAccessoryContainerView.frame.size.height;
--  _keyboardHeight = std::max(visibleHeight - accessoryHeight, CGFloat(0.0));
-+  _keyboardHeight = visibleHeight;
-   _view->OnKeyboardVisibilityChanged();
- }
- 
-@@ -1333,11 +1264,6 @@
+@@ -1333,11 +1265,6 @@
  - (void)onUpdateTextInputState:(const ui::mojom::TextInputState&)state
                      withBounds:(CGRect)bounds {
    [_extendedTextInputTraits updateFromTextInputState:state];
@@ -138,7 +128,7 @@ diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
    bool editable = state.type != ui::TextInputType::TEXT_INPUT_TYPE_NONE &&
                    state.mode != ui::TextInputMode::TEXT_INPUT_MODE_NONE;
    [self setIsEditable:editable];
-@@ -1361,16 +1287,6 @@
+@@ -1361,16 +1288,6 @@
    }
  }
  

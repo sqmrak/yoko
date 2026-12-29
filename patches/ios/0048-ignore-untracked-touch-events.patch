@@ -63,9 +63,9 @@ diff --git a/components/input/web_input_event_builders_ios.mm b/components/input
 +    return std::nullopt;
 +  }
 +
-   UIKeyModifierFlags flags = 0;
-   // older UIEvent instances cannot report hardware key modifiers
-   if (@available(iOS 13.4, *)) {
+   const auto modifiers = [event respondsToSelector:@selector(modifierFlags)]
+                              ? ModifiersFromEvent(event.modifierFlags)
+                              : ModifiersFromEvent(UIKeyModifierFlags(0));
 @@ -336,9 +346,6 @@
    result.unique_touch_event_id = ui::GetNextTouchEventId();
  
@@ -79,69 +79,89 @@ diff --git a/components/input/web_input_event_builders_ios.mm b/components/input
 diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
 --- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
 +++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
-@@ -177,24 +177,30 @@
- - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-   CHECK(_view);
-   for (UITouch* touch in touches) {
--    blink::WebTouchEvent webTouchEvent = input::WebTouchEventBuilder::Build(
-+    auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchStart, touch, event, self,
-         _viewOffsetDuringTouchSequence);
-+    if (!webTouchEvent) {
+@@ -237,47 +237,48 @@
+ }
+
++- (void)forwardTouches:(NSSet<UITouch*>*)touches
++                 event:(UIEvent*)event
++                  type:(blink::WebInputEvent::Type)type {
++  using Type = blink::WebInputEvent::Type;
++  for (UITouch* finger in touches) {
++    // dispatch of the previous finger can destroy the widget
++    if (!_view)
++      return;
++    auto packet = input::WebTouchEventBuilder::Build(
++        type, finger, event, self, _viewOffsetDuringTouchSequence);
++    if (!packet)
 +      continue;
++    if (type == Type::kTouchStart && !_viewOffsetDuringTouchSequence) {
++      const auto& first = packet->touches[0];
++      _viewOffsetDuringTouchSequence = first.PositionInWidget() - first.PositionInScreen();
 +    }
-     if (!_viewOffsetDuringTouchSequence) {
-       _viewOffsetDuringTouchSequence =
++    _view->OnTouchEvent(std::move(packet.value()));
++  }
++
++  if (type == Type::kTouchEnd) {
++    // UIKit can end multiple touches at once and include other views
++    for (UITouch* finger in [event touchesForView:self]) {
++      if (finger.phase != UITouchPhaseEnded && finger.phase != UITouchPhaseCancelled)
++        return;
++    }
++  } else if (type != Type::kTouchCancel) {
++    return;
++  }
++  _viewOffsetDuringTouchSequence.reset();
++}
++
+ - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+-  CHECK(_view);
+-  for (UITouch* touch in touches) {
+-    blink::WebTouchEvent webTouchEvent = input::WebTouchEventBuilder::Build(
+-        blink::WebInputEvent::Type::kTouchStart, touch, event, self,
+-        _viewOffsetDuringTouchSequence);
+-    if (!_viewOffsetDuringTouchSequence) {
+-      _viewOffsetDuringTouchSequence =
 -          webTouchEvent.touches[0].PositionInWidget() -
 -          webTouchEvent.touches[0].PositionInScreen();
-+          webTouchEvent->touches[0].PositionInWidget() -
-+          webTouchEvent->touches[0].PositionInScreen();
-     }
+-    }
 -    _view->OnTouchEvent(std::move(webTouchEvent));
-+    _view->OnTouchEvent(std::move(*webTouchEvent));
-   }
+-  }
++  [self forwardTouches:touches event:event type:blink::WebInputEvent::Type::kTouchStart];
++}
++
++- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
++  [self forwardTouches:touches event:event type:blink::WebInputEvent::Type::kTouchMove];
  }
- 
+
  - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-   CHECK(_view);
-   for (UITouch* touch in touches) {
+-  CHECK(_view);
+-  for (UITouch* touch in touches) {
 -    _view->OnTouchEvent(input::WebTouchEventBuilder::Build(
-+    auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchEnd, touch, event, self,
+-        blink::WebInputEvent::Type::kTouchEnd, touch, event, self,
 -        _viewOffsetDuringTouchSequence));
-+        _viewOffsetDuringTouchSequence);
-+    if (webTouchEvent) {
-+      _view->OnTouchEvent(std::move(*webTouchEvent));
-+    }
-   }
-   if (event.allTouches.count == 1) {
-     _viewOffsetDuringTouchSequence.reset();
-@@ -204,18 +210,24 @@
- - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-   CHECK(_view);
-   for (UITouch* touch in touches) {
+-  }
+-  if (event.allTouches.count == 1) {
+-    _viewOffsetDuringTouchSequence.reset();
+-  }
+-}
+-
+-- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+-  CHECK(_view);
+-  for (UITouch* touch in touches) {
 -    _view->OnTouchEvent(input::WebTouchEventBuilder::Build(
-+    auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchMove, touch, event, self,
+-        blink::WebInputEvent::Type::kTouchMove, touch, event, self,
 -        _viewOffsetDuringTouchSequence));
-+        _viewOffsetDuringTouchSequence);
-+    if (webTouchEvent) {
-+      _view->OnTouchEvent(std::move(*webTouchEvent));
-+    }
-   }
+-  }
++  [self forwardTouches:touches event:event type:blink::WebInputEvent::Type::kTouchEnd];
  }
- 
+
  - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-   CHECK(_view);
-   for (UITouch* touch in touches) {
+-  CHECK(_view);
+-  for (UITouch* touch in touches) {
 -    _view->OnTouchEvent(input::WebTouchEventBuilder::Build(
-+    auto webTouchEvent = input::WebTouchEventBuilder::Build(
-         blink::WebInputEvent::Type::kTouchCancel, touch, event, self,
+-        blink::WebInputEvent::Type::kTouchCancel, touch, event, self,
 -        _viewOffsetDuringTouchSequence));
-+        _viewOffsetDuringTouchSequence);
-+    if (webTouchEvent) {
-+      _view->OnTouchEvent(std::move(*webTouchEvent));
-+    }
-   }
-   _viewOffsetDuringTouchSequence.reset();
+-  }
+-  _viewOffsetDuringTouchSequence.reset();
++  [self forwardTouches:touches event:event type:blink::WebInputEvent::Type::kTouchCancel];
  }

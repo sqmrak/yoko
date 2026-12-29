@@ -1,43 +1,30 @@
 diff --git a/components/memory_pressure/system_memory_pressure_evaluator_mac.cc b/components/memory_pressure/system_memory_pressure_evaluator_mac.cc
 --- a/components/memory_pressure/system_memory_pressure_evaluator_mac.cc
 +++ b/components/memory_pressure/system_memory_pressure_evaluator_mac.cc
-@@ -21,6 +21,14 @@
- #include "base/task/sequenced_task_runner.h"
+@@ -22,4 +22,5 @@
  #include "base/task/thread_pool.h"
  #include "base/time/time.h"
-+#include "build/build_config.h"
-+
-+#if BUILDFLAG(IS_IOS)
-+// dyld must allow a missing memory pressure source on iOS 5 to 7
-+// so UIKit can deliver the warning instead
-+extern "C" const struct dispatch_source_type_s
-+    _dispatch_source_type_memorypressure __attribute__((weak_import));
-+#endif
- 
++#include <dlfcn.h>
+
  namespace memory_pressure::mac {
- 
-@@ -49,6 +57,19 @@
- 
+@@ -50,4 +51,16 @@
  // How often to check for free disk space.
  constexpr base::TimeDelta kDiskSpaceCheckPeriod = base::Seconds(5);
 +
-+dispatch_source_t MakeMemoryPressureSource() {
-+#if BUILDFLAG(IS_IOS)
-+  if (!&_dispatch_source_type_memorypressure) {
++dispatch_source_t WatchPressure() {
++  // iOS 5 to 7 only deliver the UIKit warning
++  auto type = static_cast<dispatch_source_type_t>(
++      dlsym(RTLD_DEFAULT, "_dispatch_source_type_memorypressure"));
++  if (!type)
 +    return nullptr;
-+  }
-+#endif
-+  return dispatch_source_create(
-+      DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
-+      DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL |
-+          DISPATCH_MEMORYPRESSURE_NORMAL,
-+      dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
++  constexpr unsigned long events = DISPATCH_MEMORYPRESSURE_NORMAL |
++      DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL;
++  auto queue = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
++  return dispatch_source_create(type, 0, events, queue);
 +}
  }  // namespace
- 
- base::MemoryPressureLevel
-@@ -71,12 +92,7 @@
- SystemMemoryPressureEvaluator::SystemMemoryPressureEvaluator(
+
+@@ -72,10 +85,5 @@
      std::unique_ptr<MemoryPressureVoter> voter)
      : memory_pressure::SystemMemoryPressureEvaluator(std::move(voter)),
 -      memory_level_event_source_(dispatch_source_create(
@@ -46,173 +33,187 @@ diff --git a/components/memory_pressure/system_memory_pressure_evaluator_mac.cc 
 -          DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL |
 -              DISPATCH_MEMORYPRESSURE_NORMAL,
 -          dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0))),
-+      memory_level_event_source_(MakeMemoryPressureSource()),
++      memory_level_event_source_(WatchPressure()),
        renotify_current_vote_timer_(
            FROM_HERE,
-           kRenotifyVotePeriod,
 diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audio_session_manager_ios.mm
 --- a/media/audio/ios/audio_session_manager_ios.mm
 +++ b/media/audio/ios/audio_session_manager_ios.mm
-@@ -13,6 +13,25 @@
- 
+@@ -13,4 +13,40 @@
+
  namespace media {
- 
++
 +namespace {
 +
-+// modern SDKs omit the iOS 5 hardware properties
-+double LegacySessionNumber(AVAudioSession* session, NSString* key) {
-+  if (![session respondsToSelector:NSSelectorFromString(key)])
-+    return 0;
-+  NSNumber* value = [session valueForKey:key];
-+  return value.doubleValue;
++// AVAudioSession dropped the iOS 5 hardware getters from modern headers
++double HardwareValue(AVAudioSession* session, NSString* property) {
++  SEL getter = NSSelectorFromString(property);
++  if ([session respondsToSelector:getter]) {
++    id number = [session valueForKey:property];
++    if ([number isKindOfClass:[NSNumber class]])
++      return [number doubleValue];
++  }
++  return 0;
 +}
 +
-+AVAudioSessionPortDescription* DefaultPort(AVAudioSession* session, bool input) {
++AVAudioSessionPortDescription* RoutePort(AVAudioSession* session, bool input) {
 +  if (![session respondsToSelector:@selector(currentRoute)])
 +    return nil;
-+  AVAudioSessionRouteDescription* route = session.currentRoute;
-+  NSArray* ports = input ? route.inputs : route.outputs;
-+  return ports.count ? [ports objectAtIndex:0] : nil;
++  auto* route = session.currentRoute;
++  for (AVAudioSessionPortDescription* port in (input ? route.inputs : route.outputs))
++    return port;
++  return nil;
 +}
-+}  // namespace
 +
++BOOL ConfigureCategory(AVAudioSession* session, AVAudioSessionCategory category,
++                       AVAudioSessionCategoryOptions options, NSError** error) {
++  if ([session respondsToSelector:@selector(setCategory:mode:options:error:)])
++    return [session setCategory:category mode:AVAudioSessionModeDefault
++                        options:options error:error];
++  if ([session respondsToSelector:@selector(setCategory:withOptions:error:)]) {
++    options &= ~AVAudioSessionCategoryOptionAllowBluetoothA2DP;
++    return [session setCategory:category withOptions:options error:error];
++  }
++  return [session setCategory:category error:error];
++}
++
++}  // namespace
+
  // The constant below is taken from:
- // https://source.chromium.org/chromium/chromium/src/+/main:third_party/webrtc/sdk/objc/components/audio/RTCAudioSessionConfiguration.m
- const int kRTCAudioSessionPreferredNumberOfChannels = 1;
-@@ -44,15 +63,33 @@
-   category = AVAudioSessionCategoryPlayback;
+@@ -45,11 +81,11 @@
  #endif
- 
+
 -  [audio_session setCategory:category
 -                        mode:AVAudioSessionModeDefault
 -                     options:options
 -                       error:&error];
-+  BOOL configured;
-+  if (![audio_session respondsToSelector:@selector(setCategory:withOptions:error:)]) {
-+    configured = [audio_session setCategory:category error:&error];
-+  } else if (@available(iOS 10, *)) {
-+    configured = [audio_session setCategory:category
-+                                      mode:AVAudioSessionModeDefault
-+                                   options:options
-+                                     error:&error];
-+  } else {
-+    // Bluetooth A2DP became a category option in iOS 10
-+    options &= ~AVAudioSessionCategoryOptionAllowBluetoothA2DP;
-+    configured = [audio_session setCategory:category withOptions:options error:&error];
-+  }
-+  if (!configured && !error)
-+    NSLog(@"Audio session rejected category %@", category);
-   if (error) {
-     NSLog(@"Failed to set audio session category with error: %@.",
-           error.localizedDescription);
-   }
- 
+-  if (error) {
+-    NSLog(@"Failed to set audio session category with error: %@.",
+-          error.localizedDescription);
++  if (!ConfigureCategory(audio_session, category, options, &error))
++    NSLog(@"Could not select audio category %@ (%@)", category, error);
 +  if (![audio_session respondsToSelector:@selector(availableInputs)]) {
-+    // iOS 5 and 6 have no input ports or channel preference.
++    error = nil;
 +    if (![audio_session setActive:YES error:&error])
-+      NSLog(@"Audio session activation failed: %@", error);
++      NSLog(@"Could not activate audio (%@)", error);
 +    return;
-+  }
-+
-   // Find the desired input port
-   NSArray* inputs = [audio_session availableInputs];
-   AVAudioSessionPortDescription* builtInMic = nil;
-@@ -137,6 +172,10 @@
- 
+   }
+
+@@ -138,4 +174,8 @@
  bool AudioSessionManagerIOS::HasAudioHardware(bool is_input) {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
 +  if (![audio_session respondsToSelector:@selector(currentRoute)]) {
 +    return !is_input ||
-+           LegacySessionNumber(audio_session, @"inputIsAvailable") != 0;
++           HardwareValue(audio_session, @"inputIsAvailable") != 0;
 +  }
    AVAudioSessionRouteDescription* route = [audio_session currentRoute];
    if (is_input) {
-     // Search for an audio input hardware.
-@@ -161,7 +200,6 @@
- 
+@@ -162,64 +202,80 @@
  std::string AudioSessionManagerIOS::GetDefaultOutputDeviceID() {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
 -  AVAudioSessionPortDescription* currentOutput =
 -      [audio_session currentRoute].outputs.firstObject;
 -  return base::SysNSStringToUTF8([currentOutput portName]);
-+  auto* port = DefaultPort(audio_session, false);
++  auto* port = RoutePort(audio_session, false);
 +  return port ? base::SysNSStringToUTF8(port.portName) : std::string();
  }
-@@ -168,7 +206,6 @@
- 
+
  std::string AudioSessionManagerIOS::GetDefaultInputDeviceID() {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
 -  AVAudioSessionPortDescription* currentInput =
 -      [audio_session currentRoute].inputs.firstObject;
 -  return base::SysNSStringToUTF8([currentInput portName]);
-+  auto* port = DefaultPort(audio_session, true);
++  auto* port = RoutePort(audio_session, true);
 +  return port ? base::SysNSStringToUTF8(port.portName) : std::string();
  }
-@@ -175,33 +212,53 @@
- 
+
  double AudioSessionManagerIOS::HardwareSampleRate() {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (![audio_session respondsToSelector:@selector(sampleRate)]) {
-+    return LegacySessionNumber(audio_session, @"currentHardwareSampleRate");
-+  }
-   return audio_session.sampleRate;
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  return audio_session.sampleRate;
++  AVAudioSession* session = AVAudioSession.sharedInstance;
++  if ([session respondsToSelector:@selector(sampleRate)])
++    return session.sampleRate;
++  return HardwareValue(session, @"currentHardwareSampleRate");
  }
- 
+
  double AudioSessionManagerIOS::HardwareIOBufferDuration() {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (![audio_session respondsToSelector:@selector(IOBufferDuration)]) {
-+    double requested =
-+        LegacySessionNumber(audio_session, @"preferredIOBufferDuration");
-+    return requested > 0 ? requested : 1024 / 44100.0;
-+  }
-   return audio_session.IOBufferDuration;
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  return audio_session.IOBufferDuration;
++  AVAudioSession* session = AVAudioSession.sharedInstance;
++  if ([session respondsToSelector:@selector(IOBufferDuration)])
++    return session.IOBufferDuration;
++  const double preference = HardwareValue(session, @"preferredIOBufferDuration");
++  if (preference > 0)
++    return preference;
++  const double rate = HardwareSampleRate();
++  return 1024.0 / (rate > 0 ? rate : 44100.0);
  }
- 
+
  double AudioSessionManagerIOS::HardwareLatency(bool is_input) {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (![audio_session respondsToSelector:@selector(outputLatency)]) {
-+    return 0;
-+  }
-   return is_input ? audio_session.inputLatency : audio_session.outputLatency;
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  return is_input ? audio_session.inputLatency : audio_session.outputLatency;
++  AVAudioSession* session = AVAudioSession.sharedInstance;
++  if (is_input)
++    return [session respondsToSelector:@selector(inputLatency)] ? session.inputLatency : 0;
++  return [session respondsToSelector:@selector(outputLatency)] ? session.outputLatency : 0;
  }
- 
+
  long AudioSessionManagerIOS::GetDeviceChannels(bool is_input) {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (![audio_session respondsToSelector:@selector(outputNumberOfChannels)]) {
-+    return static_cast<long>(LegacySessionNumber(
-+        audio_session, is_input ? @"currentHardwareInputNumberOfChannels"
-+                                : @"currentHardwareOutputNumberOfChannels"));
-+  }
-   return is_input ? audio_session.inputNumberOfChannels
-                   : audio_session.outputNumberOfChannels;
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  return is_input ? audio_session.inputNumberOfChannels
+-                  : audio_session.outputNumberOfChannels;
++  AVAudioSession* session = AVAudioSession.sharedInstance;
++  if (is_input && [session respondsToSelector:@selector(inputNumberOfChannels)])
++    return session.inputNumberOfChannels;
++  if (!is_input && [session respondsToSelector:@selector(outputNumberOfChannels)])
++    return session.outputNumberOfChannels;
++  NSString* channels = is_input ? @"currentHardwareInputNumberOfChannels"
++                               : @"currentHardwareOutputNumberOfChannels";
++  return static_cast<long>(HardwareValue(session, channels));
  }
- 
+
  float AudioSessionManagerIOS::GetInputGain() {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
-+  if (![audio_session respondsToSelector:@selector(inputGain)]) {
-+    return 0;
-+  }
-   return audio_session.inputGain;
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  return audio_session.inputGain;
++  AVAudioSession* session = AVAudioSession.sharedInstance;
++  return [session respondsToSelector:@selector(inputGain)] ? session.inputGain : 0;
  }
- 
+
  bool AudioSessionManagerIOS::SetInputGain(float volume) {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
 -  if ([audio_session isInputGainSettable] == YES) {
-+  if ([audio_session respondsToSelector:@selector(isInputGainSettable)] &&
-+      [audio_session isInputGainSettable] == YES) {
-     BOOL success = [audio_session setInputGain:volume error:nil];
-     return success;
-   }
-@@ -220,12 +277,16 @@
- 
- bool AudioSessionManagerIOS::IsInputGainSettable() {
-   AVAudioSession* audio_session = [AVAudioSession sharedInstance];
--  return [audio_session isInputGainSettable] == YES;
-+  return [audio_session respondsToSelector:@selector(isInputGainSettable)] &&
-+         [audio_session isInputGainSettable] == YES;
+-    BOOL success = [audio_session setInputGain:volume error:nil];
+-    return success;
+-  }
++  if (!IsInputGainSettable())
++    return false;
++  NSError* failure = nil;
++  if ([AVAudioSession.sharedInstance setInputGain:volume error:&failure])
++    return true;
++  NSLog(@"Input gain change failed (%@)", failure);
+   return false;
  }
- 
- // private
+
+ bool AudioSessionManagerIOS::IsInputMuted() {
+ #if defined(__IPHONE_17_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_17_0
+   if (@available(iOS 17.0, *)) {
+     AVAudioApplication* audio_application = [AVAudioApplication sharedInstance];
+     return audio_application.isInputMuted;
+   }
+ #endif
+   return false;
+ }
+
+ bool AudioSessionManagerIOS::IsInputGainSettable() {
+-  AVAudioSession* audio_session = [AVAudioSession sharedInstance];
+-  return [audio_session isInputGainSettable] == YES;
++  AVAudioSession* session = AVAudioSession.sharedInstance;
++  return [session respondsToSelector:@selector(setInputGain:error:)] &&
++         [session respondsToSelector:@selector(isInputGainSettable)] &&
++         session.inputGainSettable;
+ }
+
+@@ -227,4 +283,7 @@
  void AudioSessionManagerIOS::GetAudioInputDeviceInfo(
      media::AudioDeviceNames* device_names) {
 +  if (![AVAudioSession.sharedInstance respondsToSelector:@selector(availableInputs)]) {
@@ -220,151 +221,239 @@ diff --git a/media/audio/ios/audio_session_manager_ios.mm b/media/audio/ios/audi
 +  }
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
    // Find the desired input port
-   NSArray* inputs = [audio_session availableInputs];
-@@ -245,7 +306,10 @@
- 
- void AudioSessionManagerIOS::GetAudioOutputDeviceInfo(
+@@ -247,6 +306,9 @@
      media::AudioDeviceNames* device_names) {
    AVAudioSession* audio_session = [AVAudioSession sharedInstance];
 -  AVAudioSessionPortDescription* currentOutput =
 -      [audio_session currentRoute].outputs.firstObject;
-+  auto* currentOutput = DefaultPort(audio_session, false);
++  auto* currentOutput = RoutePort(audio_session, false);
 +  if (!currentOutput) {
 +    device_names->push_front(media::AudioDeviceName::CreateDefault());
 +    return;
 +  }
    device_names->emplace_back(
+       std::string(base::SysNSStringToUTF8([currentOutput portName])),
 diff --git a/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm b/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm
 --- a/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm
 +++ b/services/device/public/cpp/geolocation/system_geolocation_source_apple.mm
-@@ -209,7 +209,11 @@
+@@ -209,7 +209,10 @@
  }
  
  void SystemGeolocationSourceApple::RequestPermission() {
 -  [location_manager_ requestWhenInUseAuthorization];
 +  // starting location updates prompts for permission before iOS 8
-+  if ([location_manager_
-+          respondsToSelector:@selector(requestWhenInUseAuthorization)]) {
-+    [location_manager_ requestWhenInUseAuthorization];
-+  }
++  CLLocationManager* manager = location_manager_;
++  if ([manager respondsToSelector:@selector(requestWhenInUseAuthorization)])
++    [manager requestWhenInUseAuthorization];
  }
  
  void SystemGeolocationSourceApple::AddPositionUpdateObserver(
 diff --git a/ui/base/clipboard/clipboard_format_type_ios.mm b/ui/base/clipboard/clipboard_format_type_ios.mm
 --- a/ui/base/clipboard/clipboard_format_type_ios.mm
 +++ b/ui/base/clipboard/clipboard_format_type_ios.mm
-@@ -91,53 +91,54 @@
-   return ClipboardFormatType::Deserialize(format_string);
+@@ -6,5 +6,4 @@
+
+ #import <Foundation/Foundation.h>
+-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+ #include "base/no_destructor.h"
+@@ -92,52 +91,56 @@
  }
- 
+
 -// Various predefined ClipboardFormatTypes.
-+// Various predefined ClipboardFormatTypes. Their identifiers are the strings
-+// UTType names; using the class before iOS 14 would message a nil class.
- 
- // static
- const ClipboardFormatType& ClipboardFormatType::FilenamesType() {
++namespace {
+
+-// static
+-const ClipboardFormatType& ClipboardFormatType::FilenamesType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypeFileURL.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.file-url");
-   return *type;
+-  return *type;
++// UTType is absent before iOS 14. keep the same wire identifiers for
++// pasteboards exchanged between old and new versions of the browser
++struct PasteboardFormats {
++  ClipboardFormatType filenames = ClipboardFormatType::Deserialize("public.file-url");
++  ClipboardFormatType url = ClipboardFormatType::Deserialize("public.url");
++  ClipboardFormatType plaintext = ClipboardFormatType::Deserialize("public.plain-text");
++  ClipboardFormatType html = ClipboardFormatType::Deserialize("public.html");
++  ClipboardFormatType svg = ClipboardFormatType::Deserialize("public.svg-image");
++  ClipboardFormatType rtf = ClipboardFormatType::Deserialize("public.rtf");
++  ClipboardFormatType png = ClipboardFormatType::Deserialize("public.png");
++  ClipboardFormatType bitmap = ClipboardFormatType::Deserialize("public.image");
++};
++
++const PasteboardFormats& Formats() {
++  static const base::NoDestructor<PasteboardFormats> formats;
++  return *formats;
  }
- 
- // static
- const ClipboardFormatType& ClipboardFormatType::UrlType() {
+
+-// static
+-const ClipboardFormatType& ClipboardFormatType::UrlType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypeURL.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.url");
-   return *type;
+-  return *type;
++}  // namespace
++
++const ClipboardFormatType& ClipboardFormatType::FilenamesType() {
++  return Formats().filenames;
  }
- 
- // static
- const ClipboardFormatType& ClipboardFormatType::PlainTextType() {
-   static base::NoDestructor<ClipboardFormatType> type(
+
+-// static
+-const ClipboardFormatType& ClipboardFormatType::PlainTextType() {
+-  static base::NoDestructor<ClipboardFormatType> type(
 -      UTTypePlainText.identifier);
-+      @"public.plain-text");
-   return *type;
+-  return *type;
++const ClipboardFormatType& ClipboardFormatType::UrlType() {
++  return Formats().url;
  }
- 
- // static
+
+-// static
++const ClipboardFormatType& ClipboardFormatType::PlainTextType() {
++  return Formats().plaintext;
++}
++
  const ClipboardFormatType& ClipboardFormatType::HtmlType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypeHTML.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.html");
-   return *type;
+-  return *type;
++  return Formats().html;
  }
- 
+
  const ClipboardFormatType& ClipboardFormatType::SvgType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypeSVG.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.svg-image");
-   return *type;
+-  return *type;
++  return Formats().svg;
  }
- 
- // static
+
+-// static
  const ClipboardFormatType& ClipboardFormatType::RtfType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypeRTF.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.rtf");
-   return *type;
+-  return *type;
++  return Formats().rtf;
  }
- 
- // static
+
+-// static
  const ClipboardFormatType& ClipboardFormatType::PngType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypePNG.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.png");
-   return *type;
+-  return *type;
++  return Formats().png;
  }
- 
- // static
+
+-// static
  const ClipboardFormatType& ClipboardFormatType::BitmapType() {
 -  static base::NoDestructor<ClipboardFormatType> type(UTTypeImage.identifier);
-+  static base::NoDestructor<ClipboardFormatType> type(@"public.image");
-   return *type;
+-  return *type;
++  return Formats().bitmap;
  }
- 
+
 diff --git a/ui/display/ios/screen_ios.mm b/ui/display/ios/screen_ios.mm
 --- a/ui/display/ios/screen_ios.mm
 +++ b/ui/display/ios/screen_ios.mm
-@@ -46,6 +46,14 @@
-                       selector:@selector(mainScreenChanged)
-                           name:UIWindowDidBecomeKeyNotification
-                         object:nil];
-+#if !BUILDFLAG(IS_IOS_TVOS)
-+    // Before iOS 8 the screen's bounds stay in portrait; the interface's
-+    // orientation notification is what changes them.
-+    [defaultCenter addObserver:self
-+                      selector:@selector(mainScreenChanged)
-+                          name:UIApplicationDidChangeStatusBarOrientationNotification
-+                        object:nil];
+@@ -8,4 +8,5 @@
+ #include "base/check.h"
+ #include "base/notimplemented.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "build/ios_buildflags.h"
+@@ -21,4 +22,8 @@
+  public:
+   virtual void ScreenChanged() = 0;
++  base::WeakPtr<ScreenNotification> AsWeakPtr() { return callbacks_.GetWeakPtr(); }
++
++ private:
++  base::WeakPtrFactory<ScreenNotification> callbacks_{this};
+ };
+ }  // namespace
+@@ -26,7 +31,7 @@
+
+ @interface ScreenObserver : NSObject {
+-  raw_ptr<display::ScreenNotification, DanglingUntriaged> _notifier;
+-}
+-- (void)mainScreenChanged;
++  base::WeakPtr<display::ScreenNotification> _notifier;
++}
++- (void)screenEvent:(NSNotification*)event;
+ @end
+
+@@ -35,16 +40,18 @@
+ - (instancetype)initWithNotifier:(display::ScreenNotification*)notifier {
+   if ((self = [super init])) {
+-    _notifier = notifier;
++    _notifier = notifier->AsWeakPtr();
+     NSNotificationCenter* defaultCenter = [NSNotificationCenter defaultCenter];
++    NSString* const changes[] = {
++        UIWindowDidBecomeKeyNotification,
+ #if !BUILDFLAG(IS_IOS_TVOS)
+-    [defaultCenter addObserver:self
+-                      selector:@selector(mainScreenChanged)
+-                          name:UIDeviceOrientationDidChangeNotification
+-                        object:nil];
+-#endif
+-    [defaultCenter addObserver:self
+-                      selector:@selector(mainScreenChanged)
+-                          name:UIWindowDidBecomeKeyNotification
+-                        object:nil];
++        UIDeviceOrientationDidChangeNotification,
++        UIApplicationDidChangeStatusBarOrientationNotification,
 +#endif
++    };
++    for (NSString* change : changes) {
++      if (change)
++        [defaultCenter addObserver:self selector:@selector(screenEvent:)
++                              name:change object:nil];
++    }
    }
- 
-   return self;
-@@ -72,6 +80,10 @@
- #if BUILDFLAG(IS_IOS_APP_EXTENSION)
+
+@@ -52,5 +59,9 @@
+ }
+
+-- (void)mainScreenChanged {
++- (void)dealloc {
++  [NSNotificationCenter.defaultCenter removeObserver:self];
++}
++
++- (void)screenEvent:(NSNotification*)event {
+   if (!base::SingleThreadTaskRunner::HasCurrentDefault()) {
+     return;
+@@ -60,5 +71,5 @@
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+       FROM_HERE, base::BindOnce(&display::ScreenNotification::ScreenChanged,
+-                                base::Unretained(_notifier)));
++                                _notifier));
+ }
+
+@@ -73,6 +84,10 @@
    return [NSArray<UIScreen*> array];
  #else
-+  // before iOS 13 there are no scenes to enumerate
-+  if (![UIApplication.sharedApplication respondsToSelector:@selector(connectedScenes)]) {
-+    return @[ UIScreen.mainScreen ];
-+  }
++  UIApplication* app = UIApplication.sharedApplication;
++  if (![app respondsToSelector:@selector(connectedScenes)])
++    return @[ [UIScreen mainScreen] ];
++
    NSMutableSet<UIScreen*>* screens = [NSMutableSet set];
-   for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+-  for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
++  for (UIScene* scene in app.connectedScenes) {
      auto* window_scene = base::apple::ObjCCastStrict<UIWindowScene>(scene);
-@@ -102,7 +114,17 @@
-     }
- 
+     for (UIWindow* window in window_scene.windows) {
+@@ -97,5 +112,6 @@
+
+   void ScreenChanged() override {
+-    UIScreen* screen = GetAllActiveScreens().firstObject;
++    NSArray<UIScreen*>* active = GetAllActiveScreens();
++    UIScreen* screen = active.count ? [active objectAtIndex:0] : nil;
+     if (!screen) {
+       return;
+@@ -103,5 +119,14 @@
+
      const int64_t display_id = 0;
 -    Display display(display_id, gfx::Rect(screen.bounds));
-+    CGRect bounds = screen.bounds;
-+#if !BUILDFLAG(IS_IOS_TVOS)
-+    // An old-SDK app gets portrait bounds from a later iOS in a landscape
-+    // interface as well; turn them where the interface is turned.
-+    if (bounds.size.width < bounds.size.height &&
-+        UIInterfaceOrientationIsLandscape(
-+            [UIApplication sharedApplication].statusBarOrientation)) {
-+      bounds.size = CGSizeMake(bounds.size.height, bounds.size.width);
++    gfx::Rect viewport(screen.bounds);
++#if !BUILDFLAG(IS_IOS_TVOS) && !BUILDFLAG(IS_IOS_APP_EXTENSION)
++    // the iOS 5 main screen keeps portrait dimensions after rotation
++    if (screen == UIScreen.mainScreen && viewport.height() > viewport.width()) {
++      UIInterfaceOrientation orientation = UIApplication.sharedApplication.statusBarOrientation;
++      if (UIInterfaceOrientationIsLandscape(orientation))
++        viewport.set_size(gfx::Size(viewport.height(), viewport.width()));
 +    }
 +#endif
-+    Display display(display_id, gfx::Rect(bounds));
++    Display display(display_id, viewport);
      CGFloat scale = [screen scale];
- 
-     if (Display::HasForceDeviceScaleFactor()) {
+
 diff --git a/ui/events/devices/input_device_observer_ios.mm b/ui/events/devices/input_device_observer_ios.mm
 --- a/ui/events/devices/input_device_observer_ios.mm
 +++ b/ui/events/devices/input_device_observer_ios.mm
@@ -381,3 +470,26 @@ diff --git a/ui/events/devices/input_device_observer_ios.mm b/ui/events/devices/
    if (++_startCount > 1) {
      return;
    }
+diff --git a/ui/accessibility/platform/browser_accessibility_manager_ios.mm b/ui/accessibility/platform/browser_accessibility_manager_ios.mm
+--- a/ui/accessibility/platform/browser_accessibility_manager_ios.mm
++++ b/ui/accessibility/platform/browser_accessibility_manager_ios.mm
+@@ -7,3 +7,4 @@
+ #import <UIKit/UIKit.h>
++#include <dlfcn.h>
+
+ #include "base/apple/foundation_util.h"
+@@ -84,4 +85,12 @@
+   gfx::Rect bounds = delegate->AccessibilityGetViewBounds();
+-  bounds = gfx::Rect(
+-      UIAccessibilityConvertFrameToScreenCoordinates(bounds.ToCGRect(), view));
++  static const auto screen_rect =
++      reinterpret_cast<decltype(&UIAccessibilityConvertFrameToScreenCoordinates)>(
++          dlsym(RTLD_DEFAULT, "UIAccessibilityConvertFrameToScreenCoordinates"));
++  if (screen_rect) {
++    bounds = gfx::Rect(screen_rect(bounds.ToCGRect(), view));
++  } else if (UIWindow* window = view.window) {
++    // iOS 5 exposes screen coordinates only through the containing window
++    CGRect local = [window convertRect:bounds.ToCGRect() fromView:view];
++    bounds = gfx::Rect([window convertRect:local toWindow:nil]);
++  }
+   return ScaleToEnclosingRect(bounds, device_scale_factor());

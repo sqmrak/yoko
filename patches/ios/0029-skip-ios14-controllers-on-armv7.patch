@@ -95,16 +95,15 @@ diff --git a/device/gamepad/BUILD.gn b/device/gamepad/BUILD.gn
 diff --git a/device/gamepad/gamepad_platform_data_fetcher.h b/device/gamepad/gamepad_platform_data_fetcher.h
 --- a/device/gamepad/gamepad_platform_data_fetcher.h
 +++ b/device/gamepad/gamepad_platform_data_fetcher.h
-@@ -55,9 +55,13 @@
+@@ -55,8 +55,12 @@
  
  #elif BUILDFLAG(IS_APPLE)
  
 +// the armv7 gamepad target drops the fetcher: its ios 5 runtime cannot import
 +// the game controller header whose ios 14 classes use strong dispatch queues
 +#if !BUILDFLAG(IS_IOS) || !defined(ARCH_CPU_ARMEL)
-   if (GameControllerDataFetcherMac::IsAvailable()) {
-     manager->AddFactory(new GameControllerDataFetcherMac::Factory());
-   }
+   if (auto controller = GameControllerDataFetcherMac::CreateFactoryIfSupported())
+     manager->AddFactory(controller.release());
 +#endif
  #if BUILDFLAG(IS_MAC)
    manager->AddFactory(new GamepadPlatformDataFetcherMac::Factory());
