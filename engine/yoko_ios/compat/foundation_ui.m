@@ -1,220 +1,134 @@
-/* methods of Foundation and UIKit added after iOS 5 that the engine sends
-   without checking. each is installed only on a class that lacks it, and
-   only uses APIs iOS 5 has */
-
 #if __has_feature(objc_arc)
 #error The compatibility layer is built without ARC
 #endif
 
-#include <Foundation/Foundation.h>
-#include <UIKit/UIKit.h>
-#include <objc/runtime.h>
+#import <UIKit/UIKit.h>
+#import "methods.h"
 #include <pthread.h>
-#include <stdio.h>
 
-/* enumerating CoreText descriptors maps every system font on iOS 6
-   asked for the family names, got the entire family reunion */
 CFArrayRef yk_copy_font_family_names(void) {
-    return (CFArrayRef)[[[UIFont familyNames] sortedArrayUsingSelector:@selector(compare:)] copy];
+    /* CoreText loads all font descriptors on iOS 6 even for a list of names */
+    NSArray *names = [UIFont familyNames];
+    return (CFArrayRef)[[names sortedArrayUsingSelector:@selector(compare:)] copy];
 }
 
-static void yk_add_instance_method(Class cls, SEL selector, IMP implementation,
-                                   const char *types) {
-    if (cls != Nil && ![cls instancesRespondToSelector:selector])
-        class_addMethod(cls, selector, implementation, types);
-}
+static NSOperatingSystemVersion yk_version = {5, 0, 0};
 
-static void yk_add_class_method(Class cls, SEL selector, IMP implementation,
-                                const char *types) {
-    if (cls != Nil && !class_getClassMethod(cls, selector)) {
-        Class meta = object_getClass(cls);
-        if (meta)
-            class_addMethod(meta, selector, implementation, types);
+static void yk_load_version(void) {
+    @autoreleasepool {
+        /* NSProcessInfo can be queried off the main thread before UIKit starts */
+        NSString *path = @"/System/Library/CoreServices/SystemVersion.plist";
+        NSDictionary *system = [NSDictionary dictionaryWithContentsOfFile:path];
+        id value = [system objectForKey:@"ProductVersion"];
+        if (![value isKindOfClass:[NSString class]])
+            return;
+        NSScanner *scanner = [NSScanner scannerWithString:value];
+        NSInteger major, minor = 0, patch = 0;
+        if (![scanner scanInteger:&major] || major < 5)
+            return;
+        if ([scanner scanString:@"." intoString:NULL] && [scanner scanInteger:&minor] &&
+            [scanner scanString:@"." intoString:NULL])
+            [scanner scanInteger:&patch];
+        yk_version = (NSOperatingSystemVersion){major, minor, patch};
     }
 }
 
-static NSOperatingSystemVersion yk_system_version;
-static pthread_once_t yk_system_version_once = PTHREAD_ONCE_INIT;
-
-static void yk_read_system_version(void) {
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSDictionary *plist = [NSDictionary
-        dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
-    NSString *text = [plist objectForKey:@"ProductVersion"];
-    NSArray *parts = text ? [text componentsSeparatedByString:@"."] : nil;
-
-    yk_system_version.majorVersion = 5;
-    yk_system_version.minorVersion = 0;
-    yk_system_version.patchVersion = 0;
-    if ([parts count] > 0)
-        yk_system_version.majorVersion = [[parts objectAtIndex:0] integerValue];
-    if ([parts count] > 1)
-        yk_system_version.minorVersion = [[parts objectAtIndex:1] integerValue];
-    if ([parts count] > 2)
-        yk_system_version.patchVersion = [[parts objectAtIndex:2] integerValue];
-    [pool drain];
+static UIFont *yk_text_font(NSDictionary *attributes) {
+    UIFont *font = [attributes objectForKey:@"NSFont"];
+    return [font isKindOfClass:[UIFont class]] ? font : [UIFont systemFontOfSize:17];
 }
 
-static NSOperatingSystemVersion yk_operating_system_version(id self, SEL selector) {
-    (void)self;
-    (void)selector;
-    pthread_once(&yk_system_version_once, yk_read_system_version);
-    return yk_system_version;
+@interface YKPlatformMethods : NSObject
+@end
+
+@implementation YKPlatformMethods
+
+- (CGSize)sizeWithAttributes:(NSDictionary *)attributes {
+    NSString *text = (id)self;
+    return [text sizeWithFont:yk_text_font(attributes)];
 }
 
-static BOOL yk_is_operating_system_at_least(id self, SEL selector,
-                                            NSOperatingSystemVersion wanted) {
-    NSOperatingSystemVersion have =
-        yk_operating_system_version(self, selector);
-    if (have.majorVersion != wanted.majorVersion)
-        return have.majorVersion > wanted.majorVersion;
-    if (have.minorVersion != wanted.minorVersion)
-        return have.minorVersion > wanted.minorVersion;
-    return have.patchVersion >= wanted.patchVersion;
+- (void)drawInRect:(CGRect)bounds withAttributes:(NSDictionary *)attributes {
+    NSString *text = (id)self;
+    [text drawInRect:bounds withFont:yk_text_font(attributes)];
 }
 
-static CGFloat yk_touch_force(id self, SEL selector) {
-    (void)self;
-    (void)selector;
-    return 0;
+- (CGRect)boundingRectWithSize:(CGSize)limit options:(NSStringDrawingOptions)options
+                    attributes:(NSDictionary *)attributes context:(NSStringDrawingContext *)context {
+    NSString *text = (id)self;
+    CGRect bounds = CGRectZero;
+    bounds.size = [text sizeWithFont:yk_text_font(attributes)
+                   constrainedToSize:limit lineBreakMode:NSLineBreakByWordWrapping];
+    return bounds;
 }
 
-static CGFloat yk_touch_maximum_force(id self, SEL selector) {
-    (void)self;
-    (void)selector;
-    return 0;
+- (UIBackgroundTaskIdentifier)beginBackgroundTaskWithName:(NSString *)name
+                                       expirationHandler:(void (^)(void))handler {
+    UIApplication *application = (id)self;
+    return [application beginBackgroundTaskWithExpirationHandler:handler];
 }
 
-static CGFloat yk_touch_radius(id self, SEL selector) {
-    (void)self;
-    (void)selector;
-    return 10;
-}
-
-static CGFloat yk_touch_radius_tolerance(id self, SEL selector) {
-    (void)self;
-    (void)selector;
-    return 0;
-}
-
-static id yk_image_init_with_data_scale(UIImage *self, SEL selector,
-                                        NSData *data, CGFloat scale) {
-    (void)selector;
-    UIImage *image = [self initWithData:data];
-    if (!image || scale == 1.0)
-        return image;
-    UIImage *scaled = [[UIImage alloc] initWithCGImage:image.CGImage
-                                                 scale:scale
-                                           orientation:image.imageOrientation];
-    [image release];
-    return scaled;
-}
-
-static id yk_image_with_data_scale(Class self, SEL selector, NSData *data,
-                                   CGFloat scale) {
-    (void)selector;
-    return [[[UIImage alloc] initWithData:data scale:scale] autorelease];
-}
-
-static id yk_identifier_for_vendor(id self, SEL selector) {
-    (void)self;
-    (void)selector;
+- (NSUUID *)identifierForVendor {
+    /* iOS 5 has no vendor id, don't substitute the hardware id */
     return nil;
 }
 
-static UIBackgroundTaskIdentifier yk_begin_background_task(
-    UIApplication *self, SEL selector, NSString *name,
-    void (^handler)(void)) {
-    (void)selector;
-    (void)name;
-    return [self beginBackgroundTaskWithExpirationHandler:handler];
++ (UIImage *)imageWithData:(NSData *)data scale:(CGFloat)scale {
+    UIImage *image = [(UIImage *)[self alloc] initWithData:data scale:scale];
+    return [image autorelease];
 }
 
-static UIFont *yk_font_from_attributes(NSDictionary *attributes) {
-    id font = [attributes objectForKey:@"NSFont"];
-    if ([font isKindOfClass:[UIFont class]])
-        return font;
-    return [UIFont systemFontOfSize:17];
+- (id)initWithData:(NSData *)data scale:(CGFloat)scale {
+    UIImage *decoded = [(UIImage *)(id)self initWithData:data];
+    if (!decoded || scale == decoded.scale || !decoded.CGImage)
+        return (id)decoded;
+    UIImage *result = [[UIImage alloc] initWithCGImage:decoded.CGImage
+                                                        scale:scale
+                                                  orientation:decoded.imageOrientation];
+    [decoded release];
+    return (id)result;
 }
 
-static CGSize yk_size_with_attributes(NSString *self, SEL selector,
-                                      NSDictionary *attributes) {
-    (void)selector;
-    return [self sizeWithFont:yk_font_from_attributes(attributes)];
+- (NSOperatingSystemVersion)operatingSystemVersion {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, yk_load_version);
+    return yk_version;
 }
 
-static CGRect yk_bounding_rect(NSString *self, SEL selector, CGSize size,
-                               NSStringDrawingOptions options,
-                               NSDictionary *attributes, id context) {
-    (void)selector;
-    (void)options;
-    (void)context;
-    CGSize fit = [self sizeWithFont:yk_font_from_attributes(attributes)
-                   constrainedToSize:size
-                       lineBreakMode:(NSLineBreakMode)UILineBreakModeWordWrap];
-    return CGRectMake(0, 0, fit.width, fit.height);
-}
-
-static void yk_draw_with_attributes(NSString *self, SEL selector, CGRect rect,
-                                    NSDictionary *attributes) {
-    (void)selector;
-    [self drawInRect:rect withFont:yk_font_from_attributes(attributes)];
-}
-
-__attribute__((constructor)) static void yk_install_foundation_ui(void) {
-    char types[160];
-
-    @autoreleasepool {
-        snprintf(types, sizeof(types), "%s@:", @encode(NSOperatingSystemVersion));
-        yk_add_instance_method([NSProcessInfo class],
-                               @selector(operatingSystemVersion),
-                               (IMP)yk_operating_system_version, types);
-        snprintf(types, sizeof(types), "%s@:%s", @encode(BOOL),
-                 @encode(NSOperatingSystemVersion));
-        yk_add_instance_method([NSProcessInfo class],
-                               @selector(isOperatingSystemAtLeastVersion:),
-                               (IMP)yk_is_operating_system_at_least, types);
-
-        snprintf(types, sizeof(types), "%s@:", @encode(CGFloat));
-        yk_add_instance_method([UITouch class], @selector(force),
-                               (IMP)yk_touch_force, types);
-        yk_add_instance_method([UITouch class], @selector(maximumPossibleForce),
-                               (IMP)yk_touch_maximum_force, types);
-        yk_add_instance_method([UITouch class], @selector(majorRadius),
-                               (IMP)yk_touch_radius, types);
-        yk_add_instance_method([UITouch class],
-                               @selector(majorRadiusTolerance),
-                               (IMP)yk_touch_radius_tolerance, types);
-
-        snprintf(types, sizeof(types), "@@:@%s", @encode(CGFloat));
-        yk_add_instance_method([UIImage class], @selector(initWithData:scale:),
-                               (IMP)yk_image_init_with_data_scale, types);
-        yk_add_class_method([UIImage class], @selector(imageWithData:scale:),
-                            (IMP)yk_image_with_data_scale, types);
-
-        yk_add_instance_method([UIDevice class],
-                               @selector(identifierForVendor),
-                               (IMP)yk_identifier_for_vendor, "@@:");
-
-        snprintf(types, sizeof(types), "%s@:@@?",
-                 @encode(UIBackgroundTaskIdentifier));
-        yk_add_instance_method(
-            [UIApplication class],
-            @selector(beginBackgroundTaskWithName:expirationHandler:),
-            (IMP)yk_begin_background_task, types);
-
-        snprintf(types, sizeof(types), "%s@:@", @encode(CGSize));
-        yk_add_instance_method([NSString class], @selector(sizeWithAttributes:),
-                               (IMP)yk_size_with_attributes, types);
-        snprintf(types, sizeof(types), "%s@:%s%s@@", @encode(CGRect),
-                 @encode(CGSize), @encode(NSStringDrawingOptions));
-        yk_add_instance_method(
-            [NSString class],
-            @selector(boundingRectWithSize:options:attributes:context:),
-            (IMP)yk_bounding_rect, types);
-        snprintf(types, sizeof(types), "v@:%s@", @encode(CGRect));
-        yk_add_instance_method([NSString class],
-                               @selector(drawInRect:withAttributes:),
-                               (IMP)yk_draw_with_attributes, types);
+- (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)minimum {
+    NSOperatingSystemVersion current = [(NSProcessInfo *)(id)self operatingSystemVersion];
+    if (current.majorVersion == minimum.majorVersion) {
+        if (current.minorVersion == minimum.minorVersion)
+            return current.patchVersion >= minimum.patchVersion;
+        return current.minorVersion > minimum.minorVersion;
     }
+    return current.majorVersion > minimum.majorVersion;
 }
+
+/* Chromium expects a contact radius in points even without pressure data */
+- (CGFloat)majorRadius { return 10; }
+- (CGFloat)majorRadiusTolerance { return 0; }
+- (CGFloat)force { return 0; }
+- (CGFloat)maximumPossibleForce { return 0; }
+
++ (void)load {
+    Class text = [NSString class];
+    yk_supply_method(text, self, @selector(sizeWithAttributes:));
+    yk_supply_method(text, self, @selector(drawInRect:withAttributes:));
+    yk_supply_method(text, self, @selector(boundingRectWithSize:options:attributes:context:));
+    yk_supply_method([UIApplication class], self, @selector(beginBackgroundTaskWithName:expirationHandler:));
+    yk_supply_method([UIDevice class], self, @selector(identifierForVendor));
+    yk_supply_method([UIImage class], self, @selector(initWithData:scale:));
+    yk_supply_method(object_getClass([UIImage class]), object_getClass(self),
+                     @selector(imageWithData:scale:));
+    Class process = [NSProcessInfo class];
+    yk_supply_method(process, self, @selector(operatingSystemVersion));
+    yk_supply_method(process, self, @selector(isOperatingSystemAtLeastVersion:));
+    Class touch = [UITouch class];
+    yk_supply_method(touch, self, @selector(majorRadius));
+    yk_supply_method(touch, self, @selector(majorRadiusTolerance));
+    yk_supply_method(touch, self, @selector(force));
+    yk_supply_method(touch, self, @selector(maximumPossibleForce));
+}
+
+@end

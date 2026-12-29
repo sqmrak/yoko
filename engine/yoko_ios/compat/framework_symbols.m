@@ -7,8 +7,6 @@
 #endif
 
 #include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CGFont.h>
-#include <CoreGraphics/CGGeometry.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -24,110 +22,6 @@ YK_HIDDEN const CFStringRef NSFontAttributeName = CFSTR("NSFont");
 YK_HIDDEN const CFStringRef NSURLIsExcludedFromBackupKey =
     CFSTR("NSURLIsExcludedFromBackupKey");
 YK_HIDDEN const CFStringRef kCGColorSpaceSRGB = CFSTR("kCGColorSpaceSRGB");
-
-typedef const struct __CTFont *CTFontRef;
-typedef const struct __CTFontDescriptor *CTFontDescriptorRef;
-
-bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error);
-CTFontRef CTFontCreateWithGraphicsFont(CGFontRef font, CGFloat size,
-                                       const void *matrix,
-                                       CTFontDescriptorRef attributes);
-CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font);
-CTFontRef CTFontCreateForString(CTFontRef font, CFStringRef string,
-                                CFRange range);
-
-static CGFontRef yk_font_from_data(CFDataRef data) {
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
-    if (!provider)
-        return NULL;
-    CGFontRef graphics = CGFontCreateWithDataProvider(provider);
-    CGDataProviderRelease(provider);
-    return graphics;
-}
-
-YK_HIDDEN CTFontDescriptorRef
-CTFontManagerCreateFontDescriptorFromData(CFDataRef data) {
-    if (!data || CFDataGetLength(data) == 0)
-        return NULL;
-    YK_SYSTEM(CTFontManagerCreateFontDescriptorFromData);
-    /* iOS 7 can crash when CoreText builds a descriptor from web font data */
-    if (yk_system && kCFCoreFoundationVersionNumber >= kCFCoreFoundationVersionNumber_iOS_8_0)
-        return yk_system(data);
-    CGFontRef graphics = yk_font_from_data(data);
-    if (!graphics)
-        return NULL;
-    /* registration can fail for a font already known to the process */
-    CTFontManagerRegisterGraphicsFont(graphics, NULL);
-    CTFontRef font = CTFontCreateWithGraphicsFont(graphics, 0, NULL, NULL);
-    CGFontRelease(graphics);
-    if (!font)
-        return NULL;
-    CTFontDescriptorRef descriptor = CTFontCopyFontDescriptor(font);
-    CFRelease(font);
-    return descriptor;
-}
-
-YK_HIDDEN CTFontRef CTFontCreateForStringWithLanguage(CTFontRef current,
-                                                       CFStringRef string,
-                                                       CFRange range,
-                                                       CFStringRef language) {
-    YK_SYSTEM(CTFontCreateForStringWithLanguage);
-    if (yk_system)
-        return yk_system(current, string, range, language);
-    return CTFontCreateForString(current, string, range);
-}
-
-typedef struct __SecTrust *SecTrustRef;
-typedef struct __SecCertificate *SecCertificateRef;
-typedef uint32_t SecTrustResultType;
-
-CFIndex SecTrustGetCertificateCount(SecTrustRef trust);
-SecCertificateRef SecTrustGetCertificateAtIndex(SecTrustRef trust, CFIndex index);
-OSStatus SecTrustEvaluate(SecTrustRef trust, SecTrustResultType *result);
-
-YK_HIDDEN CFArrayRef SecTrustCopyCertificateChain(SecTrustRef trust) {
-    YK_SYSTEM(SecTrustCopyCertificateChain);
-    if (yk_system)
-        return yk_system(trust);
-    if (!trust)
-        return NULL;
-    CFIndex count = SecTrustGetCertificateCount(trust);
-    if (count < 0)
-        return NULL;
-    CFMutableArrayRef chain =
-        CFArrayCreateMutable(kCFAllocatorDefault, count, &kCFTypeArrayCallBacks);
-    if (!chain)
-        return NULL;
-    for (CFIndex index = 0; index < count; ++index) {
-        SecCertificateRef certificate =
-            SecTrustGetCertificateAtIndex(trust, index);
-        if (!certificate) {
-            CFRelease(chain);
-            return NULL;
-        }
-        CFArrayAppendValue(chain, certificate);
-    }
-    return chain;
-}
-
-YK_HIDDEN OSStatus SecTrustGetTrustResult(SecTrustRef trust,
-                                           SecTrustResultType *result) {
-    YK_SYSTEM(SecTrustGetTrustResult);
-    if (yk_system)
-        return yk_system(trust, result);
-    return SecTrustEvaluate(trust, result);
-}
-
-YK_HIDDEN OSStatus SecTrustSetOCSPResponse(SecTrustRef trust,
-                                            CFTypeRef response) {
-    YK_SYSTEM(SecTrustSetOCSPResponse);
-    if (yk_system)
-        return yk_system(trust, response);
-    (void)trust;
-    (void)response;
-    /* iOS 5 cannot retain a stapled response, evaluation remains authoritative */
-    return 0;
-}
 
 #if defined(__arm__)
 /* the 5.1 SDK lacks the attributed text key and the wide colour strings

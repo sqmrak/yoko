@@ -5,27 +5,27 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-source = Path("engine/yoko_ios/compat/system_calls.c").read_text()
-locks = source[source.index("/* a spin lock"):source.index("YK_HIDDEN int CCRandomGenerateBytes")]
 prefix = """
 #define _DEFAULT_SOURCE
 #include <assert.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <sched.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <unistd.h>
-#include <dlfcn.h>
-#define YK_HIDDEN
+#include <sys/syscall.h>
+static uint32_t pthread_mach_thread_np(pthread_t thread) {
+    assert(pthread_equal(thread, pthread_self()));
+    return (uint32_t)syscall(SYS_gettid);
+}
+#include "engine/yoko_ios/compat/unfair.c"
 """
 checks = """
 static void system_lock(yk_unfair_lock *lock) {
-    lock->word = 42;
+    lock->owner = 42;
 }
 
 static void system_unlock(yk_unfair_lock *lock) {
-    assert(lock->word == 42);
-    lock->word = 0;
+    assert(lock->owner == 42);
+    lock->owner = 0;
 }
 
 static yk_unfair_lock shared;
@@ -43,21 +43,24 @@ static void *increment(void *unused) {
 
 int main(void) {
     yk_unfair_lock lock = {0};
-    yk_unfair.lock = system_lock;
-    yk_unfair.unlock = system_unlock;
-    yk_unfair_state = 2;
+    const struct yk_lock_api simulated = {
+        .acquire = system_lock, .release = system_unlock
+    };
+    yk_backend = &simulated;
     os_unfair_lock_lock_with_options(&lock, 0x50000);
-    assert(lock.word == 42);
+    assert(lock.owner == 42);
     os_unfair_lock_unlock(&lock);
 
-    yk_unfair_state = 1;
+    yk_backend = NULL;
+    os_unfair_lock_assert_not_owner(&lock);
     os_unfair_lock_lock_with_options(&lock, 0x50000);
-    assert(yk_unfair_state == 3 && lock.word == 1);
+    assert(yk_backend == &yk_local && lock.owner == yk_thread_id());
+    os_unfair_lock_assert_owner(&lock);
     assert(!os_unfair_lock_trylock(&lock));
     os_unfair_lock_unlock(&lock);
     assert(os_unfair_lock_trylock(&lock));
     os_unfair_lock_unlock(&lock);
-    assert(lock.word == 0);
+    assert(lock.owner == 0);
     pthread_t worker;
     assert(pthread_create(&worker, NULL, increment, NULL) == 0);
     increment(NULL);
@@ -69,6 +72,6 @@ int main(void) {
 with tempfile.TemporaryDirectory() as directory:
     binary = Path(directory) / "locks"
     subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-x", "c",
-                    "-", "-ldl", "-pthread", "-o", binary], input=prefix + locks + checks,
+                    "-", "-ldl", "-pthread", "-o", binary], input=prefix + checks,
                    text=True, check=True)
     subprocess.run([binary], check=True, timeout=5)
