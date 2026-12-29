@@ -20,12 +20,28 @@
 #import "yoko_ios/shell/yk_app_icon.h"
 #import "yoko_ios/shell/yk_sign_in.h"
 
-static int yk_argc = 0;
-static const char **yk_argv = nullptr;
-/* the engine is not torn down while UIApplication exits: static destructors
-   of content ran under live engine threads and crashed on iOS */
-static content::ContentMainRunner *yk_main_runner = nullptr;
-static content::ShellMainDelegate *yk_main_delegate = nullptr;
+namespace {
+
+// Chromium threads still use the delegate during UIApplication shutdown
+struct EngineProcess {
+    int argc;
+    const char **argv;
+    std::unique_ptr<content::ShellMainDelegate> delegate;
+    std::unique_ptr<content::ContentMainRunner> runner;
+
+    void start() {
+        delegate = std::make_unique<content::ShellMainDelegate>();
+        content::ContentMainParams params(delegate.get());
+        params.argc = argc;
+        params.argv = argv;
+        runner = content::ContentMainRunner::Create();
+        content::RunContentProcess(std::move(params), runner.get());
+    }
+};
+
+EngineProcess *process;
+
+}  // namespace
 
 @interface YKApplicationDelegate : NSObject <UIApplicationDelegate>
 @end
@@ -46,7 +62,6 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
     (void)launchOptions;
     _backgroundTask = UIBackgroundTaskInvalid;
     YKShowLaunch();
-    YKPlayLaunch();
     // let the render server start the entrance before the engine takes the main thread
     [self performSelector:@selector(startBrowser) withObject:nil afterDelay:0.05];
     YKAppIconRestore();
@@ -54,12 +69,7 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
 }
 
 - (void)startBrowser {
-    yk_main_delegate = new content::ShellMainDelegate();
-    content::ContentMainParams params(yk_main_delegate);
-    params.argc = yk_argc;
-    params.argv = yk_argv;
-    yk_main_runner = content::ContentMainRunner::Create().release();
-    content::RunContentProcess(std::move(params), yk_main_runner);
+    process->start();
     if (_launchSignIn) {
         [[YKBrowserController sharedController] beginSignIn:_launchSignIn];
         [_launchSignIn release];
@@ -73,7 +83,7 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
         YKSignIn *request = [YKSignIn request:url];
         if (!request || _launchSignIn)
             return NO;
-        if (yk_main_runner)
+        if (process->runner)
             return [[YKBrowserController sharedController] beginSignIn:request];
         _launchSignIn = [request retain];
         return YES;
@@ -96,7 +106,7 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
     if (!gurl.is_valid())
         return NO;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [[YKBrowserController sharedController] openURL:gurl];
+        [[YKBrowserController sharedController] openURL:gurl destination:YKTabDestination::Current];
     });
     return YES;
 }
@@ -120,11 +130,10 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {
-    if (!yk_main_runner)
+    if (!process->runner)
         return;
     YKBrowserController *browser = [YKBrowserController sharedController];
     [browser didEnterBackground];
-    [[NSUserDefaults standardUserDefaults] synchronize];
     if (_backgroundTask != UIBackgroundTaskInvalid)
         [application endBackgroundTask:_backgroundTask];
     __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
@@ -143,7 +152,7 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
 }
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {
-    if (!yk_main_runner)
+    if (!process->runner)
         return;
     if (_backgroundTask != UIBackgroundTaskInvalid) {
         [application endBackgroundTask:_backgroundTask];
@@ -153,15 +162,14 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
 }
 
 - (void)applicationWillTerminate:(UIApplication *)application {
-    if (!yk_main_runner)
+    if (!process->runner)
         return;
     (void)application;
     [[YKBrowserController sharedController] didEnterBackground];
-    [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
-    if (!yk_main_runner)
+    if (!process->runner)
         return;
     (void)application;
     [[YKBrowserController sharedController] discardBackgroundTabs];
@@ -170,9 +178,8 @@ static content::ShellMainDelegate *yk_main_delegate = nullptr;
 @end
 
 int RunShellApplication(int argc, const char **argv) {
-    yk_argc = argc;
-    yk_argv = argv;
     @autoreleasepool {
+        process = new EngineProcess{argc, argv, nullptr, nullptr};
         return UIApplicationMain(argc, const_cast<char **>(argv), nil,
                                  NSStringFromClass([YKApplicationDelegate class]));
     }
