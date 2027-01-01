@@ -140,3 +140,4 @@ b6a1bce45c5de82ba798900267ef7aacf01922bc728083c8ad10196300d4948c  0146-streamlin
 d38844850fcc2c4b404f76a62c90160bd06d427927ba79feb0a2a182d656ea39  0147-skip-unchanged-latin1-lowercase-copies.patch
 2cebfbf881d03f56a4cb89435096f0a721dd9ff7a16c1cf64518f7a25dec7bd0  0148-record-full-canvas-fills-as-ovals.patch
 2d5b607680a611d696eaf4361bf87daee097bbbd7209cfa2f52ff95950efb00c  0149-check-short-ascii-strings-in-words.patch
+b5623a8becda7608ce866e3fe3121e2464bb16d71838ce398835b47a22f22dd0  0150-retire-video-submissions-on-seek.patch
