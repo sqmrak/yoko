@@ -142,3 +142,4 @@ d38844850fcc2c4b404f76a62c90160bd06d427927ba79feb0a2a182d656ea39  0147-skip-unch
 2d5b607680a611d696eaf4361bf87daee097bbbd7209cfa2f52ff95950efb00c  0149-check-short-ascii-strings-in-words.patch
 b5623a8becda7608ce866e3fe3121e2464bb16d71838ce398835b47a22f22dd0  0150-retire-video-submissions-on-seek.patch
 cab5cd1164af755649f5d1f7f19d38093107bf9713a848a8321cb4f47dea9f5b  0151-limit-video-surfaces-and-check-import.patch
+dce26e5e37c15c83ab0d07042600007e1944a1d81ec4ff98c0db48f10a1219b5  0152-avoid-redundant-scroll-and-dom-work.patch
