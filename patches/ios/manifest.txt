@@ -138,3 +138,4 @@ b45b996272febb6a5227eac86d3c773cba6e6c5d99b3fd752e84e6667498a5b6  0143-size-pool
 fe0007fc4553895914a3c06906efbe37b6211a67e165711dee3ecdb4d68bc98a  0145-advance-video-queue-on-dropped-frames.patch
 b6a1bce45c5de82ba798900267ef7aacf01922bc728083c8ad10196300d4948c  0146-streamline-detached-dom-insertion.patch
 d38844850fcc2c4b404f76a62c90160bd06d427927ba79feb0a2a182d656ea39  0147-skip-unchanged-latin1-lowercase-copies.patch
+2cebfbf881d03f56a4cb89435096f0a721dd9ff7a16c1cf64518f7a25dec7bd0  0148-record-full-canvas-fills-as-ovals.patch
