@@ -137,3 +137,4 @@ b45b996272febb6a5227eac86d3c773cba6e6c5d99b3fd752e84e6667498a5b6  0143-size-pool
 053e24cbcfe111fa704be2d1123d1c7d9be0466893865cecf2d44c2e38a8d7f8  0144-resize-the-widget-on-layout.patch
 fe0007fc4553895914a3c06906efbe37b6211a67e165711dee3ecdb4d68bc98a  0145-advance-video-queue-on-dropped-frames.patch
 b6a1bce45c5de82ba798900267ef7aacf01922bc728083c8ad10196300d4948c  0146-streamline-detached-dom-insertion.patch
+d38844850fcc2c4b404f76a62c90160bd06d427927ba79feb0a2a182d656ea39  0147-skip-unchanged-latin1-lowercase-copies.patch
