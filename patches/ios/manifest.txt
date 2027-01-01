@@ -145,3 +145,4 @@ cab5cd1164af755649f5d1f7f19d38093107bf9713a848a8321cb4f47dea9f5b  0151-limit-vid
 dce26e5e37c15c83ab0d07042600007e1944a1d81ec4ff98c0db48f10a1219b5  0152-avoid-redundant-scroll-and-dom-work.patch
 6975eb627ced98c451c9fc0e62157b3ac12c86467c4c6e0f7e382c29287cf702  0153-skip-empty-attribute-scans-and-offscreen-reads.patch
 e2fd1ae620b40c60f2be1011017d11f8ec19fd615fd4a388e0f2a62539a63eeb  0154-parse-decimal-digits-in-pairs.patch
+9d9d619d05780fc751d8c3177ce1390734c7e81b0554ffe17a6f924d917b9a49  0155-count-compositor-video-frames.patch
