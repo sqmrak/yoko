@@ -135,3 +135,4 @@ c3f93172c050d9f4bbb36eec54e01d51edbd9bdf349b70820e1f309bd936d834  0138-use-inter
 8b3b1aa417ad09bf079a1a7fa003f338c82af3bb0aa19086ad256a3baf955209  0142-skip-elf-bti-note-on-ios.patch
 b45b996272febb6a5227eac86d3c773cba6e6c5d99b3fd752e84e6667498a5b6  0143-size-pools-for-embedded-web-views.patch
 053e24cbcfe111fa704be2d1123d1c7d9be0466893865cecf2d44c2e38a8d7f8  0144-resize-the-widget-on-layout.patch
+fe0007fc4553895914a3c06906efbe37b6211a67e165711dee3ecdb4d68bc98a  0145-advance-video-queue-on-dropped-frames.patch
